@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': 'Run: ollama pull {model}',
       'status.listening': 'Listening. Pause to send.',
       'activity.listening': 'Listening',
+      'activity.noSignal': 'No sound from the microphone',
       'activity.talking': 'Talking. Press Space to send.',
       'activity.speech': 'Hearing you',
       'activity.waiting': 'Sending in {seconds}s',
@@ -77,6 +78,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': '运行：ollama pull {model}',
       'status.listening': '正在聆听，停顿即发送。',
       'activity.listening': '正在聆听',
+      'activity.noSignal': '麦克风没有声音',
       'activity.talking': '正在说话，按空格结束。',
       'activity.speech': '正在听你说',
       'activity.waiting': '{seconds} 秒后发送',
@@ -196,6 +198,7 @@ window.__ModuleLoader__.load({
 .dshv-activity[data-state="thinking"] .dshv-activity-text,
 .dshv-activity[data-state="replying"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
 .dshv-activity[data-state="speaking"] .dshv-activity-text { color: var(--dsw-alias-label-primary); }
+.dshv-activity[data-state="nosignal"] .dshv-activity-text { color: var(--dsw-alias-state-error-primary); }
 .dshv-mic {
   position: relative;
   display: flex;
@@ -485,6 +488,7 @@ window.__ModuleLoader__.load({
       const [activity, setActivity] = React.useState('idle')
       const [remain, setRemain] = React.useState(2)
       const [streaming, setStreaming] = React.useState(false)
+      const lastSound = React.useRef(0)
       const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
@@ -806,6 +810,10 @@ window.__ModuleLoader__.load({
             setActivity('talking')
             return
           }
+          if (Date.now() - lastSound.current > 2500 && heard.current.trim() === '') {
+            setActivity('nosignal')
+            return
+          }
           if (heard.current.trim() !== '') {
             setActivity('waiting')
             setRemain(Math.max(0, Math.ceil((2000 - quietFor) / 500) / 2))
@@ -826,6 +834,7 @@ window.__ModuleLoader__.load({
         setActivity(manual.current ? 'talking' : 'listening')
         setLiveText('')
         silenceAt.current = Date.now()
+        lastSound.current = Date.now()
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -863,20 +872,23 @@ window.__ModuleLoader__.load({
             state.ticks++
             if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
             if (speaking.current) return
-            // The first second is calibration: the quietest fifth of it becomes
-            // the room's floor, and everything is judged against that.
-            if (state.noise.length < 24) {
+            if (rms > 0.001) lastSound.current = Date.now()
+            // Calibrate on the first second, then judge against the room. The
+            // floor is capped: if someone talks during calibration their voice
+            // must not become the threshold, or the gate can never open again.
+            if (state.noise.length < 12) {
               state.noise.push(rms)
-              if (state.noise.length === 24) {
+              if (state.noise.length === 12) {
                 const sorted = state.noise.slice().sort((left, right) => left - right)
-                state.floor = Math.max(0.002, sorted[4])
-                state.threshold = Math.max(0.01, state.floor * 3.5)
+                state.floor = Math.min(0.02, Math.max(0.002, sorted[2]))
+                state.threshold = Math.min(0.04, Math.max(0.008, state.floor * 2))
                 state.noise = []
+                console.info('[voicing] noise floor', state.floor.toFixed(4), 'threshold', state.threshold.toFixed(4))
               }
               return
             }
-            const voiced = rms > state.threshold
-            if (!voiced) state.floor = state.floor * 0.94 + rms * 0.06
+            const voiced = rms > state.threshold || rms > 0.06
+            if (!voiced) state.floor = Math.min(0.02, state.floor * 0.9 + rms * 0.1)
             state.frames.push(frame)
             if (state.frames.length > 480) state.frames.shift()
             if (voiced) {
@@ -993,7 +1005,8 @@ window.__ModuleLoader__.load({
       const shown = phase === 'thinking'
         ? (streaming ? 'replying' : 'sending')
         : speaking.current ? 'speaking' : activity
-      const activityGlyph = shown === 'replying' ? '💬'
+      const activityGlyph = shown === 'nosignal' ? '🔇'
+        : shown === 'replying' ? '💬'
         : shown === 'talking' ? '🎤'
         : shown === 'speech' ? '🗣'
         : shown === 'waiting' ? '⏳'
@@ -1001,7 +1014,8 @@ window.__ModuleLoader__.load({
             : shown === 'thinking' ? '…'
               : shown === 'speaking' ? '🔊'
                 : '🎙'
-      const activityText = shown === 'replying' ? t('activity.replying')
+      const activityText = shown === 'nosignal' ? t('activity.noSignal')
+        : shown === 'replying' ? t('activity.replying')
         : shown === 'talking' ? t('activity.talking')
         : shown === 'speech' ? t('activity.speech')
         : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })

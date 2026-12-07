@@ -16,7 +16,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.
 - **Status** — the dot and the line under the title report Ollama reachability and whether the model is pulled.
 - **Activity chip** — the line under the title always says what the window is doing: Listening, Hearing you, Talking, Sending in 2s, Sending, Thinking, Replying, Speaking. The chip stays visible for the whole turn even after the microphone closes: Sending means the request is on its way, Thinking means the model has not produced a token yet, Replying means text is streaming. The countdown is the icon that the microphone has stopped hearing you and the turn is about to go.
-- **Noise floor** — the first second after the microphone opens is calibration: the quietest fifth of it becomes the room's floor, and speech must exceed it by 3.5x. A fan, a street, or a fridge therefore no longer holds the turn open. The floor keeps drifting toward the quiet level while nothing is being said.
+- **Noise floor** — the first second after the microphone opens is calibration: the quietest quarter of it becomes the room's floor, capped at 0.02 so a voice heard during calibration cannot raise the gate above normal speech. Speech must exceed twice the floor, between 0.008 and 0.04, or a hard 0.06 for a loud voice. The learned pair is logged once as `[voicing] noise floor … threshold …`. A fan, a street, or a fridge therefore no longer holds the turn open. The floor keeps drifting toward the quiet level while nothing is being said.
 - **Microphone permission** — a strip under the status line names the current microphone state: Allowed, Not asked yet, Blocked, Not available in this client, Needs a secure origin, or No microphone found. When capture is blocked, the strip explains the fix and offers **Check microphone**, which asks for capture once and releases it. The record button is disabled while capture cannot work; typed input stays available.
 
 ## Requirements
@@ -58,6 +58,7 @@ While the device is open, the same transcription route is called per phrase so t
 ## Limits
 
 - A phrase that never crossed the noise gate is discarded before it reaches the model, so background noise is not transcribed.
+- If the device delivers nothing at all for 2.5 s the chip says **No sound from the microphone** instead of pretending to listen.
 - The permission strip reads `navigator.permissions.query({ name: 'microphone' })`, which never prompts. Only the record button and **Check microphone** prompt. A browser without that permission name shows "Not asked yet" until the first capture attempt.
 - One turn at a time per window; a second press is ignored while a turn runs.
 - The clip is capped at 12 MB, about four minutes of 16 kHz mono WAV.

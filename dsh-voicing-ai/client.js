@@ -30,7 +30,9 @@ window.__ModuleLoader__.load({
       'activity.listening': 'Listening',
       'activity.noSignal': 'No sound from the microphone',
       'activity.holding': 'Hold to open the microphone: {seconds}s',
-      'notice.nothing': 'Nothing captured yet. Hold Space for 2 s, then speak.',
+      'notice.nothing': 'Nothing captured yet. Speak first, then tap Space to send.',
+      'notice.hold': 'Hold Space for 0.5 s to open the microphone.',
+      'error.transcribe': 'Could not read that phrase: {message}',
       'activity.talking': 'Talking. Press Space to send.',
       'activity.speech': 'Hearing you',
       'activity.waiting': 'Sending in {seconds}s',
@@ -82,7 +84,9 @@ window.__ModuleLoader__.load({
       'activity.listening': '正在聆听',
       'activity.noSignal': '麦克风没有声音',
       'activity.holding': '继续按住以打开麦克风：{seconds} 秒',
-      'notice.nothing': '还没有内容。按住空格 2 秒后开始说话。',
+      'notice.nothing': '还没有内容。先说话，再按空格发送。',
+      'notice.hold': '按住空格 0.5 秒以打开麦克风。',
+      'error.transcribe': '无法识别这句话：{message}',
       'activity.talking': '正在说话，按空格结束。',
       'activity.speech': '正在听你说',
       'activity.waiting': '{seconds} 秒后发送',
@@ -551,8 +555,9 @@ window.__ModuleLoader__.load({
       const [activity, setActivity] = React.useState('idle')
       const [remain, setRemain] = React.useState(2)
       const [streaming, setStreaming] = React.useState(false)
+      const [gate, setGate] = React.useState(null)
       const [holding, setHolding] = React.useState(false)
-      const [holdLeft, setHoldLeft] = React.useState(2)
+      const [holdLeft, setHoldLeft] = React.useState(0.5)
       const lastSound = React.useRef(0)
       const lastVoice = React.useRef(0)
       const manual = React.useRef(false)
@@ -831,14 +836,16 @@ window.__ModuleLoader__.load({
               if (text === '') continue
               heard.current = heard.current === '' ? text : `${heard.current} ${text}`
               setLive(heard.current)
-            } catch {
-              // one lost phrase must not stop the rest
+            } catch (error) {
+              // One lost phrase must not stop the rest, but the reason has to show.
+              console.warn('[voicing] phrase failed', error)
+              setNotice(t('error.transcribe', { message: error instanceof Error ? error.message : String(error) }))
             }
           }
         } finally {
           working.current = false
         }
-      }, [])
+      }, [t])
 
       /** Publish the live line and the ref it reads from, in one place. */
       function setLiveText(text) {
@@ -944,14 +951,17 @@ window.__ModuleLoader__.load({
             // Calibrate on the first second, then judge against the room. The
             // floor is capped: if someone talks during calibration their voice
             // must not become the threshold, or the gate can never open again.
-            if (state.noise.length < 12) {
+            if (state.noise.length < 6) {
               state.noise.push(rms)
-              if (state.noise.length === 12) {
+              state.frames.push(frame)
+              if (state.frames.length > 480) state.frames.shift()
+              if (state.noise.length === 6) {
                 const sorted = state.noise.slice().sort((left, right) => left - right)
-                state.floor = Math.min(0.02, Math.max(0.002, sorted[2]))
-                state.threshold = Math.min(0.04, Math.max(0.008, state.floor * 2))
+                state.floor = Math.min(0.02, Math.max(0.0015, sorted[1]))
+                state.threshold = Math.min(0.04, Math.max(0.006, state.floor * 2))
                 state.noise = []
                 console.info('[voicing] noise floor', state.floor.toFixed(4), 'threshold', state.threshold.toFixed(4))
+                setGate({ floor: state.floor, threshold: state.threshold })
               }
               return
             }
@@ -1015,6 +1025,7 @@ window.__ModuleLoader__.load({
        * Space is the whole control: hold it for 2 s to open the microphone, tap it
        * while open to send immediately. Live mode keeps listening afterwards.
        */
+      const HOLD_SECONDS = 0.5
       const holdStart = React.useRef(0)
       const holdTimer = React.useRef(null)
       const justOpened = React.useRef(false)
@@ -1041,8 +1052,9 @@ window.__ModuleLoader__.load({
         await submitLive()
       }, [submitLive, transcribeSegment, t])
 
+      const explain = React.useCallback(() => { setNotice(t('notice.hold')) }, [t])
       const spaceRef = React.useRef({ openMic, sendNow, micOn })
-      spaceRef.current = { openMic, sendNow, micOn }
+      spaceRef.current = { openMic, sendNow, micOn, explain }
       const armed = React.useRef({ collapsed, open })
       armed.current = { collapsed, open }
 
@@ -1059,9 +1071,9 @@ window.__ModuleLoader__.load({
           if (spaceRef.current.micOn) return
           holdStart.current = Date.now()
           setHolding(true)
-          setHoldLeft(2)
+          setHoldLeft(HOLD_SECONDS)
           holdTimer.current = setInterval(() => {
-            const left = 2 - (Date.now() - holdStart.current) / 1000
+            const left = HOLD_SECONDS - (Date.now() - holdStart.current) / 1000
             setHoldLeft(Math.max(0, Math.round(left * 10) / 10))
             if (left <= 0) {
               clearInterval(holdTimer.current)
@@ -1085,7 +1097,11 @@ window.__ModuleLoader__.load({
             justOpened.current = false
             return
           }
-          if (spaceRef.current.micOn && !wasHolding) void spaceRef.current.sendNow()
+          if (!spaceRef.current.micOn) {
+            if (wasHolding) spaceRef.current.explain()
+            return
+          }
+          if (!wasHolding) void spaceRef.current.sendNow()
         }
         window.addEventListener('keydown', onDown)
         window.addEventListener('keyup', onUp)
@@ -1206,7 +1222,13 @@ window.__ModuleLoader__.load({
           }, '×')),
         collapsed ? null : h(React.Fragment, null,
           micOn || holding || phase !== 'idle'
-            ? h('div', { className: 'dshv-activity', 'data-state': shown, role: 'status', 'aria-live': 'polite' },
+            ? h('div', {
+              className: 'dshv-activity',
+              'data-state': shown,
+              role: 'status',
+              'aria-live': 'polite',
+              title: gate === null ? undefined : `noise ${gate.floor.toFixed(4)} · gate ${gate.threshold.toFixed(4)}`,
+            },
               h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, h(Icon, { name: shown })),
               h('span', { className: 'dshv-activity-text' }, activityText))
             : h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),

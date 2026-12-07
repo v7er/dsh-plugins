@@ -10,6 +10,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Reply** — the model's answer streams in word by word under the transcript.
 - **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.
 - **Status** — the dot and the line under the title report Ollama reachability and whether the model is pulled.
+- **Microphone permission** — a strip under the status line names the current microphone state: Allowed, Not asked yet, Blocked, Not available in this client, Needs a secure origin, or No microphone found. When capture is blocked, the strip explains the fix and offers **Check microphone**, which asks for capture once and releases it. The record button is disabled while capture cannot work; typed input stays available.
 
 ## Requirements
 
@@ -45,6 +46,7 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 
 ## Limits
 
+- The permission strip reads `navigator.permissions.query({ name: 'microphone' })`, which never prompts. Only the record button and **Check microphone** prompt. A browser without that permission name shows "Not asked yet" until the first capture attempt.
 - One turn at a time per window; a second press is ignored while a turn runs.
 - The clip is capped at 12 MB, about four minutes of 16 kHz mono WAV.
 - Chat history is kept in the window and sent back each turn, capped at eight turns. It is not saved across reloads.

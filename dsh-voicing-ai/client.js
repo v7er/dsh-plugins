@@ -34,6 +34,20 @@ window.__ModuleLoader__.load({
       'empty.title': 'Nothing said yet',
       'empty.hint': 'Press the microphone and speak. The transcript and the reply stream here.',
       'error.mic': 'Microphone unavailable: {message}',
+      'error.noDevice': 'No microphone found. Plug one in, then press Check microphone.',
+      'mic.label': 'Microphone',
+      'mic.granted': 'Allowed',
+      'mic.prompt': 'Not asked yet',
+      'mic.denied': 'Blocked',
+      'mic.unsupported': 'Not available in this client',
+      'mic.insecure': 'Needs a secure origin',
+      'mic.unknown': 'Unknown',
+      'mic.check': 'Check microphone',
+      'mic.checking': 'Asking…',
+      'mic.deniedHint': 'Allow the microphone for DeepSeek Harness in System Settings › Privacy & Security › Microphone, then reload the page.',
+      'mic.unsupportedHint': 'This build exposes no microphone API, so voice input cannot work here. Type in the box instead.',
+      'mic.insecureHint': 'The page is not on a secure origin, so the browser hides the microphone API. Open the app over http://127.0.0.1.',
+      'mic.blockedVoice': 'Voice input is blocked. Typed input still works.',
       'error.empty': 'No speech found in that clip.',
     }
 
@@ -59,6 +73,20 @@ window.__ModuleLoader__.load({
       'empty.title': '还没有内容',
       'empty.hint': '按下麦克风并说话，转写和回复会实时显示在这里。',
       'error.mic': '麦克风不可用：{message}',
+      'error.noDevice': '未找到麦克风。接入后请点“检查麦克风”。',
+      'mic.label': '麦克风',
+      'mic.granted': '已允许',
+      'mic.prompt': '尚未询问',
+      'mic.denied': '已阻止',
+      'mic.unsupported': '当前客户端不支持',
+      'mic.insecure': '需要安全来源',
+      'mic.unknown': '未知',
+      'mic.check': '检查麦克风',
+      'mic.checking': '正在询问…',
+      'mic.deniedHint': '请在“系统设置 › 隐私与安全性 › 麦克风”中允许 DeepSeek Harness，然后重新加载页面。',
+      'mic.unsupportedHint': '此版本未提供麦克风接口，语音输入无法使用。可以改用下方输入框。',
+      'mic.insecureHint': '页面不是安全来源，浏览器隐藏了麦克风接口。请通过 http://127.0.0.1 打开应用。',
+      'mic.blockedVoice': '语音输入被阻止，仍可使用键盘输入。',
       'error.empty': '未在该片段中识别到语音。',
     }
 
@@ -120,6 +148,38 @@ window.__ModuleLoader__.load({
   overflow-wrap: anywhere;
 }
 .dshv-note[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.dshv-mic {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dshv-mic-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dshv-mic-line { display: flex; align-items: baseline; gap: 6px; }
+.dshv-mic-label {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dshv-mic-value { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.dshv-mic[data-state="granted"] .dshv-mic-value { color: var(--dsw-alias-state-success-primary); }
+.dshv-mic[data-state="denied"] .dshv-mic-value,
+.dshv-mic[data-state="unsupported"] .dshv-mic-value,
+.dshv-mic[data-state="insecure"] .dshv-mic-value { color: var(--dsw-alias-state-error-primary); }
+.dshv-mic[data-state="prompt"] .dshv-mic-value { color: var(--dsw-alias-state-warn-primary); }
+.dshv-mic-hint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dshv-mic[data-state="denied"] .dshv-mic-hint,
+.dshv-mic[data-state="unsupported"] .dshv-mic-hint,
+.dshv-mic[data-state="insecure"] .dshv-mic-hint { color: var(--dsw-alias-label-primary); }
 .dshv-body {
   flex: 1;
   min-height: 0;
@@ -314,12 +374,32 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Why capture cannot start, before any permission call: an insecure origin
+     * hides the API, and a client without media devices has nothing to ask.
+     * Returns null when a capture attempt is worth making.
+     */
+    function micBlocker() {
+      if (window.isSecureContext === false) return 'insecure'
+      if (navigator.mediaDevices === undefined || typeof navigator.mediaDevices.getUserMedia !== 'function') return 'unsupported'
+      return null
+    }
+
+    /** Map a capture rejection onto the states the window can explain. */
+    function micFailure(error) {
+      const name = error !== null && typeof error === 'object' ? String(error.name) : ''
+      if (name === 'NotAllowedError' || name === 'SecurityError') return 'denied'
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'nodevice'
+      return 'unknown'
+    }
+
     function VoicingWindow({ t }) {
       const [open, setOpen] = React.useState(true)
       const [collapsed, setCollapsed] = React.useState(false)
       const [turns, setTurns] = React.useState([])
       const [phase, setPhase] = React.useState('idle')
       const [status, setStatus] = React.useState({ state: 'checking' })
+      const [mic, setMic] = React.useState({ state: 'checking' })
       const [notice, setNotice] = React.useState(null)
       const [draft, setDraft] = React.useState('')
       const capture = React.useRef(null)
@@ -351,8 +431,47 @@ window.__ModuleLoader__.load({
           .catch(() => setStatus({ state: 'offline' }))
       }, [])
 
+      /** Read the permission the browser already holds; this never prompts. */
+      const readMic = React.useCallback(async () => {
+        const blocker = micBlocker()
+        if (blocker !== null) return setMic({ state: blocker })
+        const permissions = navigator.permissions
+        if (permissions === undefined || typeof permissions.query !== 'function') {
+          return setMic({ state: 'prompt' })
+        }
+        try {
+          const result = await permissions.query({ name: 'microphone' })
+          const state = result.state === 'granted' ? 'granted'
+            : result.state === 'denied' ? 'denied'
+              : 'prompt'
+          setMic({ state })
+          result.onchange = () => { setMic({ state: result.state }) }
+        } catch {
+          // A browser without the microphone permission name cannot be read;
+          // the capture attempt reports the truth.
+          setMic({ state: 'prompt' })
+        }
+      }, [])
+
+      /** Ask for capture once and release it immediately, so the state is real. */
+      const requestMic = React.useCallback(async () => {
+        const blocker = micBlocker()
+        if (blocker !== null) return setMic({ state: blocker })
+        setMic({ state: 'checking' })
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+          for (const track of stream.getTracks()) track.stop()
+          setMic({ state: 'granted' })
+        } catch (error) {
+          const state = micFailure(error)
+          setMic({ state })
+          if (state === 'unknown') setNotice(t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
+        }
+      }, [t])
+
       React.useEffect(() => {
         check()
+        void readMic()
         return () => {
           abort.current?.abort()
           void stopCapture(capture.current, false)
@@ -463,7 +582,11 @@ window.__ModuleLoader__.load({
           setPhase('recording')
         } catch (error) {
           setPhase('idle')
-          setNotice(t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
+          const state = micFailure(error)
+          if (state !== 'unknown') setMic({ state })
+          setNotice(state === 'nodevice'
+            ? t('error.noDevice')
+            : t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
         }
       }
 
@@ -487,6 +610,20 @@ window.__ModuleLoader__.load({
 
       const state = phase === 'recording' ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
+      const micBlocked = mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure'
+      const micText = mic.state === 'granted' ? t('mic.granted')
+        : mic.state === 'denied' ? t('mic.denied')
+          : mic.state === 'unsupported' ? t('mic.unsupported')
+            : mic.state === 'insecure' ? t('mic.insecure')
+              : mic.state === 'nodevice' ? t('error.noDevice')
+                : mic.state === 'prompt' ? t('mic.prompt')
+                  : mic.state === 'checking' ? t('mic.checking')
+                    : t('mic.unknown')
+      const micHint = mic.state === 'denied' ? t('mic.deniedHint')
+        : mic.state === 'unsupported' ? t('mic.unsupportedHint')
+          : mic.state === 'insecure' ? t('mic.insecureHint')
+            : mic.state === 'nodevice' ? t('mic.blockedVoice')
+              : null
       const detail = phase === 'recording'
         ? t('status.working')
         : phase === 'thinking'
@@ -520,6 +657,20 @@ window.__ModuleLoader__.load({
         collapsed ? null : h(React.Fragment, null,
           h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),
           notice === null ? null : h('p', { className: 'dshv-note', 'data-tone': 'error', role: 'alert' }, notice),
+          h('div', { className: 'dshv-mic', 'data-state': mic.state, role: micBlocked ? 'alert' : undefined },
+            h('div', { className: 'dshv-mic-body' },
+              h('span', { className: 'dshv-mic-line' },
+                h('span', { className: 'dshv-mic-label' }, t('mic.label')),
+                h('span', { className: 'dshv-mic-value' }, micText)),
+              micHint === null ? null : h('p', { className: 'dshv-mic-hint' }, micHint)),
+            mic.state === 'denied' || mic.state === 'prompt' || mic.state === 'nodevice'
+              ? h('button', {
+                className: 'dshv-btn',
+                disabled: mic.state === 'checking',
+                onClick: () => { void requestMic() },
+                title: t('mic.check'),
+              }, mic.state === 'checking' ? t('mic.checking') : t('mic.check'))
+              : null),
           h('div', { className: 'dshv-body', ref: body, 'aria-live': 'polite' },
             turns.length === 0
               ? h('div', { className: 'dshv-empty' },
@@ -537,7 +688,7 @@ window.__ModuleLoader__.load({
               className: 'dshv-btn',
               'data-tone': phase === 'recording' ? undefined : 'primary',
               'data-recording': phase === 'recording' ? 'true' : 'false',
-              disabled: phase === 'thinking' || status.state === 'offline' || status.state === 'missing',
+              disabled: phase === 'thinking' || status.state === 'offline' || status.state === 'missing' || (micBlocked && phase !== 'recording'),
               onClick: () => { void toggleMic() },
               title: phase === 'recording' ? t('mic.stop') : t('mic.start'),
               'aria-pressed': phase === 'recording' ? 'true' : 'false',

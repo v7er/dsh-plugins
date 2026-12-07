@@ -1,0 +1,52 @@
+# Voicing AI
+
+A pinned window inside DeepSeek Harness that gives you a voice turn against a local audio model. Speech goes in, text streams back. Nothing leaves the machine.
+
+## What it does
+
+- **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
+- **Microphone** — press ● to record, ■ to stop and send. The clip is converted to 16 kHz mono WAV in the browser before it is sent.
+- **Transcript** — the Host transcribes the clip with the local model and returns the text as soon as it is ready.
+- **Reply** — the model's answer streams in word by word under the transcript.
+- **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.
+- **Status** — the dot and the line under the title report Ollama reachability and whether the model is pulled.
+
+## Requirements
+
+- Ollama 0.40.13 or later, running on `127.0.0.1:11434`.
+- The model: `ollama pull lfm3-audio`.
+- A microphone, and permission for the page to use it.
+
+## Configuration
+
+Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `ollamaUrl` | `http://127.0.0.1:11434` | Ollama base URL. |
+| `model` | `lfm3-audio` | Model name, as `ollama list` shows it. |
+| `language` | `en` | Language hint passed to the transcription route. |
+| `systemPrompt` | short spoken answers | Instructions for the chat turn. |
+| `keepAlive` | `10m` | How long Ollama keeps the model loaded between turns. |
+
+## Routes
+
+- `GET /dsh-voicing-ai/status` — Ollama reachability and whether the model is pulled.
+- `POST /dsh-voicing-ai/turn` — one turn, answered as server-sent events. Body: `{ audio?: base64 WAV, text?: string, history?: [{ role, content }] }`. Events: `transcript`, `prompt`, `delta`, `done`, `error`.
+- `/voicing open` and `/voicing status` — the same state through a slash command.
+
+## How it works
+
+1. The browser records mono Float32 PCM and resamples to 16 kHz.
+2. It posts a base64 WAV to `/dsh-voicing-ai/turn`.
+3. The Host sends the clip to Ollama's `POST /v1/audio/transcriptions` as multipart form data. That route chunks audio at pauses and is the accurate one; the chat route drops sentences past about twenty seconds.
+4. The Host then calls `POST /api/chat` with the transcript plus the last eight turns, streaming.
+5. The reply is relayed to the window as SSE `delta` events.
+
+## Limits
+
+- One turn at a time per window; a second press is ignored while a turn runs.
+- The clip is capped at 12 MB, about four minutes of 16 kHz mono WAV.
+- Chat history is kept in the window and sent back each turn, capped at eight turns. It is not saved across reloads.
+- No speech playback: this is a text-out window. Speech output needs a `speech`-capable model and a playback path that is not built.
+- The model is a 2B audio model. Expect good short answers and weak long reasoning.

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "语音助手",
+    "description": "通过 Ollama 与本地 LFM3-Audio 模型对话，转写与回复显示在固定窗口中。",
+    "detail": "docs/DETAIL.md"
+  }
+}

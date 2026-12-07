@@ -1,0 +1,6 @@
+{
+  "ollamaUrl": "http://127.0.0.1:11434",
+  "model": "lfm3-audio",
+  "language": "en",
+  "keepAlive": "10m"
+}

@@ -560,6 +560,7 @@ window.__ModuleLoader__.load({
       const [holdLeft, setHoldLeft] = React.useState(0.5)
       const lastSound = React.useRef(0)
       const lastVoice = React.useRef(0)
+      const busyUntil = React.useRef(0)
       const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
@@ -887,9 +888,12 @@ window.__ModuleLoader__.load({
           } else {
             setActivity('listening')
           }
-          // Live mode keeps the microphone open until nothing is heard for 5 s.
-          if (Date.now() - lastVoice.current > 5000 && phase === 'idle' && heard.current.trim() === ''
-            && !submitting.current && !speaking.current) {
+          // The 5 s clock only starts once the turn and its audio are done: a
+          // reply still being generated or spoken is not silence.
+          const busy = phase !== 'idle' || submitting.current || speaking.current
+          if (busy) busyUntil.current = Date.now()
+          const quietSince = Math.max(lastVoice.current, busyUntil.current)
+          if (!busy && Date.now() - quietSince > 5000 && heard.current.trim() === '') {
             manual.current = false
             void stopListening()
             return
@@ -910,6 +914,7 @@ window.__ModuleLoader__.load({
         silenceAt.current = Date.now()
         lastSound.current = Date.now()
         lastVoice.current = Date.now()
+        busyUntil.current = Date.now()
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },

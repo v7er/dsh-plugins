@@ -7,7 +7,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
 - **Hold Space 0.5 s** — the microphone opens while the key is held; the chip counts the hold down. Releasing that same press does not send, so you can start talking at once. A press shorter than that only explains the hold.
 - **Live talk** — once the microphone is open it stays open. Words appear as phrases land, 1.5 s of quiet sends the turn, and a tap of Space sends immediately. Nothing about noise feeds the send clock: only frames above the learned gate count as voice.
-- **Auto-close** — 5 s with no voiced frame closes the microphone on its own, so a forgotten window does not listen forever.
+- **Auto-close** — 5 s of real quiet closes the microphone on its own. The clock only starts when the turn has finished and its spoken reply has finished playing, so a slow model or a long answer never counts as silence.
 - **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
 - **Clear chat** — the header button drops every turn and the live line, and aborts the turn in flight.
 - **Spoken replies** — each finished sentence of the reply is synthesized by the same model through `/v1/audio/speech` and queued for playback, so speech starts before the reply ends. 🔊 mutes and stops playback.

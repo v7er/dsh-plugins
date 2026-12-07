@@ -27,6 +27,12 @@ window.__ModuleLoader__.load({
       'status.offline': 'Ollama offline',
       'status.missingHint': 'Run: ollama pull {model}',
       'status.listening': 'Listening. Pause to send.',
+      'activity.listening': 'Listening',
+      'activity.speech': 'Hearing you',
+      'activity.waiting': 'Sending in {seconds}s',
+      'activity.sending': 'Sending',
+      'activity.thinking': 'Thinking',
+      'activity.speaking': 'Speaking',
       'status.thinking': 'Thinking…',
       'mic.start': 'Start recording',
       'mic.stop': 'Stop and send',
@@ -68,6 +74,12 @@ window.__ModuleLoader__.load({
       'status.offline': 'Ollama 未连接',
       'status.missingHint': '运行：ollama pull {model}',
       'status.listening': '正在聆听，停顿即发送。',
+      'activity.listening': '正在聆听',
+      'activity.speech': '正在听你说',
+      'activity.waiting': '{seconds} 秒后发送',
+      'activity.sending': '正在发送',
+      'activity.thinking': '正在思考',
+      'activity.speaking': '正在播报',
       'status.thinking': '正在思考…',
       'mic.start': '开始录音',
       'mic.stop': '停止并发送',
@@ -152,6 +164,32 @@ window.__ModuleLoader__.load({
   overflow-wrap: anywhere;
 }
 .dshv-note[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.dshv-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dshv-activity-glyph {
+  font-size: 12px;
+  line-height: 18px;
+  width: 16px;
+  text-align: center;
+}
+.dshv-activity-text {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dshv-activity[data-state="speech"] .dshv-activity-text { color: var(--dsw-alias-state-success-primary); }
+.dshv-activity[data-state="waiting"] .dshv-activity-text { color: var(--dsw-alias-state-warn-primary); }
+.dshv-activity[data-state="sending"] .dshv-activity-text,
+.dshv-activity[data-state="thinking"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
+.dshv-activity[data-state="speaking"] .dshv-activity-text { color: var(--dsw-alias-label-primary); }
 .dshv-mic {
   position: relative;
   display: flex;
@@ -438,6 +476,8 @@ window.__ModuleLoader__.load({
       const [level, setLevel] = React.useState(0)
       const [micOn, setMicOn] = React.useState(false)
       const [voiceOn, setVoiceOn] = React.useState(true)
+      const [activity, setActivity] = React.useState('idle')
+      const [remain, setRemain] = React.useState(2)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
       const sources = React.useRef(new Set())
@@ -739,13 +779,25 @@ window.__ModuleLoader__.load({
         }
       }, [turns])
 
-      // Hands-free: quiet for 2.5 s with text on the line sends it.
+      // Hands-free: 2 s without a voiced frame sends what is on the line.
       React.useEffect(() => {
         if (!micOn) return
         const timer = setInterval(() => {
+          const quietFor = Date.now() - silenceAt.current
+          if (quietFor < 400) {
+            setActivity('speech')
+            return
+          }
+          if (heard.current.trim() !== '') {
+            setActivity('waiting')
+            setRemain(Math.max(0, Math.ceil((2000 - quietFor) / 500) / 2))
+          } else {
+            setActivity('listening')
+          }
           if (submitting.current || phase !== 'idle') return
           if (heard.current.trim() === '') return
-          if (Date.now() - silenceAt.current < 2500) return
+          if (quietFor < 2000) return
+          setActivity('sending')
           void submitLive()
         }, 200)
         return () => clearInterval(timer)
@@ -753,6 +805,7 @@ window.__ModuleLoader__.load({
 
       async function startListening() {
         setNotice(null)
+        setActivity('listening')
         setLiveText('')
         silenceAt.current = Date.now()
         try {
@@ -776,6 +829,12 @@ window.__ModuleLoader__.load({
             speech: false,
             quiet: 0,
             ticks: 0,
+            // Ambient level, learned from the room instead of assumed: a fan or a
+            // street keeps most rooms above any fixed threshold.
+            noise: [],
+            floor: 0.004,
+            threshold: 0.012,
+            hadSpeech: false,
           }
           // Silence closes a phrase, so its text can land while the user talks.
           processor.onaudioprocess = (event) => {
@@ -783,26 +842,39 @@ window.__ModuleLoader__.load({
             let sum = 0
             for (let index = 0; index < frame.length; index++) sum += frame[index] * frame[index]
             const rms = Math.sqrt(sum / frame.length)
-            if (speaking.current) {
-              if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
-              state.ticks++
-              return
-            }
-            state.frames.push(frame)
-            if (state.frames.length > 480) state.frames.shift()
             state.ticks++
             if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
-            if (rms > 0.012) {
+            if (speaking.current) return
+            // The first second is calibration: the quietest fifth of it becomes
+            // the room's floor, and everything is judged against that.
+            if (state.noise.length < 24) {
+              state.noise.push(rms)
+              if (state.noise.length === 24) {
+                const sorted = state.noise.slice().sort((left, right) => left - right)
+                state.floor = Math.max(0.002, sorted[4])
+                state.threshold = Math.max(0.01, state.floor * 3.5)
+                state.noise = []
+              }
+              return
+            }
+            const voiced = rms > state.threshold
+            if (!voiced) state.floor = state.floor * 0.94 + rms * 0.06
+            state.frames.push(frame)
+            if (state.frames.length > 480) state.frames.shift()
+            if (voiced) {
               silenceAt.current = Date.now()
               state.quiet = 0
               state.speech = true
+              state.hadSpeech = true
             } else if (state.speech) {
               state.quiet++
               if (state.quiet >= 10) {
                 state.speech = false
                 const phrase = state.frames.slice()
                 state.frames = state.frames.slice(-2)
-                void transcribeSegment(phrase, state.rate)
+                // A phrase that never crossed the gate is room noise, not speech.
+                if (state.hadSpeech) void transcribeSegment(phrase, state.rate)
+                state.hadSpeech = false
               }
             }
           }
@@ -823,6 +895,7 @@ window.__ModuleLoader__.load({
 
       async function stopListening() {
         setMicOn(false)
+        setActivity('idle')
         stopSpeaking()
         const state = capture.current
         capture.current = null
@@ -868,6 +941,19 @@ window.__ModuleLoader__.load({
 
       const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
+      const shown = phase === 'thinking' ? 'thinking' : speaking.current ? 'speaking' : activity
+      const activityGlyph = shown === 'speech' ? '🗣'
+        : shown === 'waiting' ? '⏳'
+          : shown === 'sending' ? '⇡'
+            : shown === 'thinking' ? '…'
+              : shown === 'speaking' ? '🔊'
+                : '🎙'
+      const activityText = shown === 'speech' ? t('activity.speech')
+        : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })
+          : shown === 'sending' ? t('activity.sending')
+            : shown === 'thinking' ? t('activity.thinking')
+              : shown === 'speaking' ? t('activity.speaking')
+                : t('activity.listening')
       const micBlocked = mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure'
       const micText = mic.state === 'granted' ? t('mic.granted')
         : mic.state === 'denied' ? t('mic.denied')
@@ -934,7 +1020,11 @@ window.__ModuleLoader__.load({
             'aria-label': t('window.close'),
           }, '×')),
         collapsed ? null : h(React.Fragment, null,
-          h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),
+          micOn || phase === 'thinking'
+            ? h('div', { className: 'dshv-activity', 'data-state': shown, role: 'status', 'aria-live': 'polite' },
+              h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, activityGlyph),
+              h('span', { className: 'dshv-activity-text' }, activityText))
+            : h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),
           notice === null ? null : h('p', { className: 'dshv-note', 'data-tone': 'error', role: 'alert' }, notice),
           h('div', { className: 'dshv-mic', 'data-state': mic.state, role: micBlocked ? 'alert' : undefined },
             h('div', { className: 'dshv-mic-body' },

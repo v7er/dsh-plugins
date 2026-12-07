@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': 'Run: ollama pull {model}',
       'status.listening': 'Listening. Pause to send.',
       'activity.listening': 'Listening',
+      'activity.listeningIn': 'Listening · closes in {seconds}s',
       'activity.noSignal': 'No sound from the microphone',
       'activity.holding': 'Hold to open the microphone: {seconds}s',
       'notice.nothing': 'Nothing captured yet. Speak first, then tap Space to send.',
@@ -82,6 +83,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': '运行：ollama pull {model}',
       'status.listening': '正在聆听，停顿即发送。',
       'activity.listening': '正在聆听',
+      'activity.listeningIn': '正在聆听 · {seconds} 秒后关闭',
       'activity.noSignal': '麦克风没有声音',
       'activity.holding': '继续按住以打开麦克风：{seconds} 秒',
       'notice.nothing': '还没有内容。先说话，再按空格发送。',
@@ -560,7 +562,7 @@ window.__ModuleLoader__.load({
       const [holdLeft, setHoldLeft] = React.useState(0.5)
       const lastSound = React.useRef(0)
       const lastVoice = React.useRef(0)
-      const busyUntil = React.useRef(0)
+      const idleFrom = React.useRef(0)
       const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
@@ -871,38 +873,48 @@ window.__ModuleLoader__.load({
         }
       }, [turns])
 
-      // Hands-free: 2 s without a voiced frame sends what is on the line.
+      /**
+       * One clock for the whole live loop. It runs only while the window is
+       * genuinely idle: no turn in flight, no reply being spoken, nothing on the
+       * line waiting to be sent. Speaking resets it; 5 s of it closes the mic.
+       */
       React.useEffect(() => {
         if (!micOn) return
         const timer = setInterval(() => {
-          const quietFor = Date.now() - silenceAt.current
+          const now = Date.now()
+          const quietFor = now - silenceAt.current
+          const line = heard.current.trim()
+          const busy = phase !== 'idle' || submitting.current || speaking.current
+          if (busy) {
+            idleFrom.current = 0
+            return
+          }
+          if (idleFrom.current === 0) idleFrom.current = now
+          const idleFor = now - idleFrom.current
           if (quietFor < 400) {
             setActivity('speech')
             return
           }
-          if (Date.now() - lastSound.current > 2500 && heard.current.trim() === '') {
-            setActivity('nosignal')
-          } else if (heard.current.trim() !== '') {
+          if (line !== '') {
             setActivity('waiting')
             setRemain(Math.max(0, Math.ceil((1500 - quietFor) / 500) / 2))
-          } else {
-            setActivity('listening')
+            if (quietFor >= 1500 && !submitting.current) {
+              setActivity('sending')
+              void submitLive()
+            }
+            return
           }
-          // The 5 s clock only starts once the turn and its audio are done: a
-          // reply still being generated or spoken is not silence.
-          const busy = phase !== 'idle' || submitting.current || speaking.current
-          if (busy) busyUntil.current = Date.now()
-          const quietSince = Math.max(lastVoice.current, busyUntil.current)
-          if (!busy && Date.now() - quietSince > 5000 && heard.current.trim() === '') {
+          if (now - lastSound.current > 2500) {
+            setActivity('nosignal')
+            return
+          }
+          if (idleFor > 5000) {
             manual.current = false
             void stopListening()
             return
           }
-          if (submitting.current || phase !== 'idle') return
-          if (heard.current.trim() === '') return
-          if (quietFor < 1500) return
-          setActivity('sending')
-          void submitLive()
+          setActivity('listening')
+          setRemain(Math.max(0, Math.ceil((5000 - idleFor) / 500) / 2))
         }, 200)
         return () => clearInterval(timer)
       }, [micOn, phase, submitLive])
@@ -914,7 +926,7 @@ window.__ModuleLoader__.load({
         silenceAt.current = Date.now()
         lastSound.current = Date.now()
         lastVoice.current = Date.now()
-        busyUntil.current = Date.now()
+        idleFrom.current = 0
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -977,6 +989,7 @@ window.__ModuleLoader__.load({
             if (voiced) {
               silenceAt.current = Date.now()
               lastVoice.current = Date.now()
+              idleFrom.current = 0
               state.quiet = 0
               state.speech = true
               state.hadSpeech = true
@@ -1157,6 +1170,7 @@ window.__ModuleLoader__.load({
         : shown === 'speech' ? t('activity.speech')
         : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })
           : shown === 'sending' ? t('activity.sending')
+          : shown === 'listening' && remain > 0 ? t('activity.listeningIn', { seconds: String(remain) })
             : shown === 'thinking' ? t('activity.thinking')
               : shown === 'speaking' ? t('activity.speaking')
                 : t('activity.listening')

@@ -29,6 +29,8 @@ window.__ModuleLoader__.load({
       'status.listening': 'Listening. Pause to send.',
       'activity.listening': 'Listening',
       'activity.noSignal': 'No sound from the microphone',
+      'activity.holding': 'Hold to open the microphone: {seconds}s',
+      'notice.nothing': 'Nothing captured yet. Hold Space for 2 s, then speak.',
       'activity.talking': 'Talking. Press Space to send.',
       'activity.speech': 'Hearing you',
       'activity.waiting': 'Sending in {seconds}s',
@@ -79,6 +81,8 @@ window.__ModuleLoader__.load({
       'status.listening': '正在聆听，停顿即发送。',
       'activity.listening': '正在聆听',
       'activity.noSignal': '麦克风没有声音',
+      'activity.holding': '继续按住以打开麦克风：{seconds} 秒',
+      'notice.nothing': '还没有内容。按住空格 2 秒后开始说话。',
       'activity.talking': '正在说话，按空格结束。',
       'activity.speech': '正在听你说',
       'activity.waiting': '{seconds} 秒后发送',
@@ -179,26 +183,30 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2);
 }
 .dshv-activity-glyph {
-  font-size: 12px;
-  line-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 16px;
-  text-align: center;
+  height: 18px;
+  color: inherit;
 }
 .dshv-activity-text {
   font-size: 12px;
   line-height: 18px;
   font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  color: inherit;
   font-variant-numeric: tabular-nums;
 }
-.dshv-activity[data-state="speech"] .dshv-activity-text,
-.dshv-activity[data-state="talking"] .dshv-activity-text { color: var(--dsw-alias-state-success-primary); }
-.dshv-activity[data-state="waiting"] .dshv-activity-text { color: var(--dsw-alias-state-warn-primary); }
-.dshv-activity[data-state="sending"] .dshv-activity-text,
-.dshv-activity[data-state="thinking"] .dshv-activity-text,
-.dshv-activity[data-state="replying"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
-.dshv-activity[data-state="speaking"] .dshv-activity-text { color: var(--dsw-alias-label-primary); }
-.dshv-activity[data-state="nosignal"] .dshv-activity-text { color: var(--dsw-alias-state-error-primary); }
+.dshv-activity[data-state="speech"],
+.dshv-activity[data-state="talking"] { color: var(--dsw-alias-state-success-primary); }
+.dshv-activity[data-state="waiting"] { color: var(--dsw-alias-state-warn-primary); }
+.dshv-activity[data-state="holding"],
+.dshv-activity[data-state="sending"],
+.dshv-activity[data-state="thinking"],
+.dshv-activity[data-state="replying"] { color: var(--dsw-alias-state-business-primary); }
+.dshv-activity[data-state="speaking"] { color: var(--dsw-alias-label-primary); }
+.dshv-activity[data-state="nosignal"] { color: var(--dsw-alias-state-error-primary); }
+.dshv-activity[data-state="listening"] { color: var(--dsw-alias-label-secondary); }
 .dshv-mic {
   position: relative;
   display: flex;
@@ -472,6 +480,61 @@ window.__ModuleLoader__.load({
       return 'unknown'
     }
 
+    /** Chip icons. Shapes carry the meaning; the words next to them repeat it. */
+    function Icon({ name }) {
+      const common = {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      }
+      if (name === 'talking' || name === 'speech') {
+        return h('svg', common,
+          h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }),
+          h('path', { d: 'M5 11a7 7 0 0 0 14 0' }),
+          h('path', { d: 'M12 18v3' }))
+      }
+      if (name === 'sending') {
+        return h('svg', common,
+          h('path', { d: 'M12 19V6' }),
+          h('path', { d: 'M6 12l6-6 6 6' }))
+      }
+      if (name === 'thinking') {
+        return h('svg', common,
+          h('circle', { cx: 6, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { cx: 12, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { cx: 18, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }))
+      }
+      if (name === 'replying') {
+        return h('svg', common,
+          h('path', { d: 'M4 5h16v11H9l-5 4z' }))
+      }
+      if (name === 'speaking') {
+        return h('svg', common,
+          h('path', { d: 'M4 9h4l5-4v14l-5-4H4z' }),
+          h('path', { d: 'M17 8a6 6 0 0 1 0 8' }))
+      }
+      if (name === 'nosignal') {
+        return h('svg', common,
+          h('path', { d: 'M4 4l16 16' }),
+          h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }))
+      }
+      if (name === 'waiting' || name === 'holding') {
+        return h('svg', common,
+          h('circle', { cx: 12, cy: 12, r: 9 }),
+          h('path', { d: 'M12 7v5l3 2' }))
+      }
+      return h('svg', common,
+        h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }),
+        h('path', { d: 'M5 11a7 7 0 0 0 14 0' }),
+        h('path', { d: 'M12 18v3' }))
+    }
+
     function VoicingWindow({ t }) {
       const [open, setOpen] = React.useState(true)
       const [collapsed, setCollapsed] = React.useState(false)
@@ -488,7 +551,10 @@ window.__ModuleLoader__.load({
       const [activity, setActivity] = React.useState('idle')
       const [remain, setRemain] = React.useState(2)
       const [streaming, setStreaming] = React.useState(false)
+      const [holding, setHolding] = React.useState(false)
+      const [holdLeft, setHoldLeft] = React.useState(2)
       const lastSound = React.useRef(0)
+      const lastVoice = React.useRef(0)
       const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
@@ -806,23 +872,24 @@ window.__ModuleLoader__.load({
             setActivity('speech')
             return
           }
-          if (manual.current) {
-            setActivity('talking')
-            return
-          }
           if (Date.now() - lastSound.current > 2500 && heard.current.trim() === '') {
             setActivity('nosignal')
-            return
-          }
-          if (heard.current.trim() !== '') {
+          } else if (heard.current.trim() !== '') {
             setActivity('waiting')
-            setRemain(Math.max(0, Math.ceil((2000 - quietFor) / 500) / 2))
+            setRemain(Math.max(0, Math.ceil((1500 - quietFor) / 500) / 2))
           } else {
             setActivity('listening')
           }
+          // Live mode keeps the microphone open until nothing is heard for 5 s.
+          if (Date.now() - lastVoice.current > 5000 && phase === 'idle' && heard.current.trim() === ''
+            && !submitting.current && !speaking.current) {
+            manual.current = false
+            void stopListening()
+            return
+          }
           if (submitting.current || phase !== 'idle') return
           if (heard.current.trim() === '') return
-          if (quietFor < 2000) return
+          if (quietFor < 1500) return
           setActivity('sending')
           void submitLive()
         }, 200)
@@ -835,6 +902,7 @@ window.__ModuleLoader__.load({
         setLiveText('')
         silenceAt.current = Date.now()
         lastSound.current = Date.now()
+        lastVoice.current = Date.now()
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -893,6 +961,7 @@ window.__ModuleLoader__.load({
             if (state.frames.length > 480) state.frames.shift()
             if (voiced) {
               silenceAt.current = Date.now()
+              lastVoice.current = Date.now()
               state.quiet = 0
               state.speech = true
               state.hadSpeech = true
@@ -942,34 +1011,89 @@ window.__ModuleLoader__.load({
         if (heard.current.trim() !== '') await submitLive()
       }
 
-      /** Space starts a turn and Space ends it: talk as long as you like, pauses included. */
-      const toggleTalk = React.useCallback(() => {
-        if (micOn) {
-          void stopListening()
-          return
-        }
+      /**
+       * Space is the whole control: hold it for 2 s to open the microphone, tap it
+       * while open to send immediately. Live mode keeps listening afterwards.
+       */
+      const holdStart = React.useRef(0)
+      const holdTimer = React.useRef(null)
+      const justOpened = React.useRef(false)
+      const openMic = React.useCallback(async () => {
+        if (capture.current !== null) return
         manual.current = true
         setActivity('talking')
-        void startListening()
-      }, [micOn, stopListening, startListening])
+        await startListening()
+      }, [startListening])
 
-      const talkRef = React.useRef(toggleTalk)
-      talkRef.current = toggleTalk
+      const sendNow = React.useCallback(async () => {
+        const state = capture.current
+        if (state !== null) {
+          const tail = state.frames.slice()
+          state.frames = []
+          if (tail.length > 1) await transcribeSegment(tail, state.rate)
+        }
+        if (heard.current.trim() === '') {
+          setNotice(t('notice.nothing'))
+          return
+        }
+        silenceAt.current = Date.now()
+        setActivity('sending')
+        await submitLive()
+      }, [submitLive, transcribeSegment, t])
+
+      const spaceRef = React.useRef({ openMic, sendNow, micOn })
+      spaceRef.current = { openMic, sendNow, micOn }
       const armed = React.useRef({ collapsed, open })
       armed.current = { collapsed, open }
 
       React.useEffect(() => {
-        const onKey = (event) => {
-          if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
-          if (armed.current.collapsed || !armed.current.open) return
+        const writable = (event) => {
           const target = event.target
-          if (target !== null && typeof target.closest === 'function'
-            && target.closest('input, textarea, select, [contenteditable="true"]') !== null) return
-          event.preventDefault()
-          talkRef.current()
+          return !(target !== null && typeof target.closest === 'function'
+            && target.closest('input, textarea, select, [contenteditable="true"]') !== null)
         }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
+        const onDown = (event) => {
+          if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+          if (armed.current.collapsed || !armed.current.open || !writable(event)) return
+          event.preventDefault()
+          if (spaceRef.current.micOn) return
+          holdStart.current = Date.now()
+          setHolding(true)
+          setHoldLeft(2)
+          holdTimer.current = setInterval(() => {
+            const left = 2 - (Date.now() - holdStart.current) / 1000
+            setHoldLeft(Math.max(0, Math.round(left * 10) / 10))
+            if (left <= 0) {
+              clearInterval(holdTimer.current)
+              holdTimer.current = null
+              justOpened.current = true
+              setHolding(false)
+              void spaceRef.current.openMic()
+            }
+          }, 100)
+        }
+        const onUp = (event) => {
+          if (event.code !== 'Space') return
+          const wasHolding = holdTimer.current !== null
+          if (holdTimer.current !== null) {
+            clearInterval(holdTimer.current)
+            holdTimer.current = null
+          }
+          setHolding(false)
+          // Releasing the same press that opened the microphone must not send.
+          if (justOpened.current) {
+            justOpened.current = false
+            return
+          }
+          if (spaceRef.current.micOn && !wasHolding) void spaceRef.current.sendNow()
+        }
+        window.addEventListener('keydown', onDown)
+        window.addEventListener('keyup', onUp)
+        return () => {
+          window.removeEventListener('keydown', onDown)
+          window.removeEventListener('keyup', onUp)
+          if (holdTimer.current !== null) clearInterval(holdTimer.current)
+        }
       }, [])
 
       function clearChat() {
@@ -1002,19 +1126,11 @@ window.__ModuleLoader__.load({
 
       const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
-      const shown = phase === 'thinking'
-        ? (streaming ? 'replying' : 'sending')
-        : speaking.current ? 'speaking' : activity
-      const activityGlyph = shown === 'nosignal' ? '🔇'
-        : shown === 'replying' ? '💬'
-        : shown === 'talking' ? '🎤'
-        : shown === 'speech' ? '🗣'
-        : shown === 'waiting' ? '⏳'
-          : shown === 'sending' ? '⇡'
-            : shown === 'thinking' ? '…'
-              : shown === 'speaking' ? '🔊'
-                : '🎙'
-      const activityText = shown === 'nosignal' ? t('activity.noSignal')
+      const shown = holding ? 'holding'
+        : phase === 'thinking' ? (streaming ? 'replying' : 'sending')
+          : speaking.current ? 'speaking' : activity
+      const activityText = shown === 'holding' ? t('activity.holding', { seconds: String(holdLeft) })
+        : shown === 'nosignal' ? t('activity.noSignal')
         : shown === 'replying' ? t('activity.replying')
         : shown === 'talking' ? t('activity.talking')
         : shown === 'speech' ? t('activity.speech')
@@ -1089,9 +1205,9 @@ window.__ModuleLoader__.load({
             'aria-label': t('window.close'),
           }, '×')),
         collapsed ? null : h(React.Fragment, null,
-          micOn || phase !== 'idle'
+          micOn || holding || phase !== 'idle'
             ? h('div', { className: 'dshv-activity', 'data-state': shown, role: 'status', 'aria-live': 'polite' },
-              h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, activityGlyph),
+              h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, h(Icon, { name: shown })),
               h('span', { className: 'dshv-activity-text' }, activityText))
             : h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),
           notice === null ? null : h('p', { className: 'dshv-note', 'data-tone': 'error', role: 'alert' }, notice),

@@ -5,9 +5,10 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 ## What it does
 
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
-- **Microphone** — press ● to record, ■ to stop and send. The clip is converted to 16 kHz mono WAV in the browser before it is sent.
+- **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2.5 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
+- **Clear chat** — the header button drops every turn and the live line, and aborts the turn in flight.
 - **Live transcript** — while recording, a quiet gap of about 0.85 s after speech closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`. The text appears under "You" as you keep talking, with a pulsing dot for the phrase still open.
-- **Final pass** — pressing ■ sends the whole clip through the turn route, which returns the authoritative transcript plus the reply. The live preview is replaced by that final text.
+- **Send** — 2.5 s of quiet, or pressing ■, sends the accumulated text as one turn. The turn route is text-only in that path; the audio is not re-transcribed, so nothing is duplicated.
 - **Level meter** — a thin bar at the bottom of the microphone strip moves with the input. A flat bar means the device is open but silent, which is the difference between "the microphone is not capturing" and "nothing was said".
 - **Reply** — the model's answer streams in word by word under the transcript.
 - **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.

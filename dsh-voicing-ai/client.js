@@ -17,13 +17,14 @@ window.__ModuleLoader__.load({
       'meta.description': 'Talk to a local LFM3-Audio model through Ollama. Transcripts and replies appear in a pinned window.',
       'window.title': 'Voicing',
       'window.close': 'Close voicing window',
+      'window.clear': 'Clear chat',
       'window.collapse': 'Collapse',
       'window.expand': 'Expand',
       'status.checking': 'Checking Ollama…',
       'status.ready': 'Ready',
       'status.offline': 'Ollama offline',
       'status.missingHint': 'Run: ollama pull {model}',
-      'status.working': 'Listening…',
+      'status.listening': 'Listening. Pause to send.',
       'status.thinking': 'Thinking…',
       'mic.start': 'Start recording',
       'mic.stop': 'Stop and send',
@@ -32,7 +33,7 @@ window.__ModuleLoader__.load({
       'text.you': 'You',
       'text.assistant': 'Voicing',
       'empty.title': 'Nothing said yet',
-      'empty.hint': 'Press the microphone and speak. The transcript and the reply stream here.',
+      'empty.hint': 'Press the microphone and talk. Words appear as you speak; pause for 2.5 s and the turn sends itself.',
       'error.mic': 'Microphone unavailable: {message}',
       'error.noDevice': 'No microphone found. Plug one in, then press Check microphone.',
       'mic.label': 'Microphone',
@@ -48,7 +49,6 @@ window.__ModuleLoader__.load({
       'mic.unsupportedHint': 'This build exposes no microphone API, so voice input cannot work here. Type in the box instead.',
       'mic.insecureHint': 'The page is not on a secure origin, so the browser hides the microphone API. Open the app over http://127.0.0.1.',
       'mic.blockedVoice': 'Voice input is blocked. Typed input still works.',
-      'error.empty': 'No speech found in that clip.',
     }
 
     const zh = {
@@ -56,13 +56,14 @@ window.__ModuleLoader__.load({
       'meta.description': '通过 Ollama 与本地 LFM3-Audio 模型对话，转写与回复显示在固定窗口中。',
       'window.title': '语音',
       'window.close': '关闭语音窗口',
+      'window.clear': '清空对话',
       'window.collapse': '收起',
       'window.expand': '展开',
       'status.checking': '正在检查 Ollama…',
       'status.ready': '就绪',
       'status.offline': 'Ollama 未连接',
       'status.missingHint': '运行：ollama pull {model}',
-      'status.working': '正在聆听…',
+      'status.listening': '正在聆听，停顿即发送。',
       'status.thinking': '正在思考…',
       'mic.start': '开始录音',
       'mic.stop': '停止并发送',
@@ -71,7 +72,7 @@ window.__ModuleLoader__.load({
       'text.you': '你',
       'text.assistant': '语音助手',
       'empty.title': '还没有内容',
-      'empty.hint': '按下麦克风并说话，转写和回复会实时显示在这里。',
+      'empty.hint': '按下麦克风后直接说话，文字实时出现；停顿 2.5 秒自动发送。',
       'error.mic': '麦克风不可用：{message}',
       'error.noDevice': '未找到麦克风。接入后请点“检查麦克风”。',
       'mic.label': '麦克风',
@@ -87,7 +88,6 @@ window.__ModuleLoader__.load({
       'mic.unsupportedHint': '此版本未提供麦克风接口，语音输入无法使用。可以改用下方输入框。',
       'mic.insecureHint': '页面不是安全来源，浏览器隐藏了麦克风接口。请通过 http://127.0.0.1 打开应用。',
       'mic.blockedVoice': '语音输入被阻止，仍可使用键盘输入。',
-      'error.empty': '未在该片段中识别到语音。',
     }
 
     const CSS = `
@@ -432,7 +432,10 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState('')
       const [live, setLive] = React.useState('')
       const [level, setLevel] = React.useState(0)
+      const [micOn, setMicOn] = React.useState(false)
       const capture = React.useRef(null)
+      const silenceAt = React.useRef(0)
+      const submitting = React.useRef(false)
       const abort = React.useRef(null)
       const body = React.useRef(null)
       const heard = React.useRef('')
@@ -613,45 +616,45 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      async function toggleMic() {
-        if (phase === 'recording') {
-          setPhase('thinking')
-          const state = capture.current
-          capture.current = null
-          if (state !== null) {
-            const tail = state.frames.slice()
-            await teardown(state)
-            const joined = flatten(tail)
-            if (joined !== null && joined.length > 1600) {
-              void transcribeSegment(tail, state.rate)
-            }
-            if (joined === null || joined.length / state.rate < 0.35) {
-              setPhase('idle')
-              setLive('')
-              heard.current = ''
-              setNotice(t('error.empty'))
-              return
-            }
-            // Give the last phrase a moment to land before the final pass.
-            await Promise.race([
-              new Promise((resolve) => {
-                const wait = () => { if (!working.current) resolve(); else setTimeout(wait, 120) }
-                wait()
-              }),
-              new Promise((resolve) => setTimeout(resolve, 4000)),
-            ])
-            setPhase('idle')
-            const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
-            await run({ audio: base64(encodeWav(resample(joined, state.rate, 16000), 16000)), history })
-            setLive('')
-            heard.current = ''
-          }
-          return
+      /** Publish the live line and the ref it reads from, in one place. */
+      function setLiveText(text) {
+        heard.current = text
+        setLive(text)
+      }
+
+      /** Send what has been heard so far as one turn, then keep listening. */
+      const submitLive = React.useCallback(async () => {
+        if (submitting.current) return
+        const text = heard.current.trim()
+        if (text === '') return
+        submitting.current = true
+        try {
+          setNotice(null)
+          append('user', text)
+          setLiveText('')
+          const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
+          await run({ text, history })
+        } finally {
+          submitting.current = false
         }
-        if (phase !== 'idle') return
+      }, [turns])
+
+      // Hands-free: quiet for 2.5 s with text on the line sends it.
+      React.useEffect(() => {
+        if (!micOn) return
+        const timer = setInterval(() => {
+          if (submitting.current || phase !== 'idle') return
+          if (heard.current.trim() === '') return
+          if (Date.now() - silenceAt.current < 2500) return
+          void submitLive()
+        }, 200)
+        return () => clearInterval(timer)
+      }, [micOn, phase, submitLive])
+
+      async function startListening() {
         setNotice(null)
-        setLive('')
-        heard.current = ''
+        setLiveText('')
+        silenceAt.current = Date.now()
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -685,6 +688,7 @@ window.__ModuleLoader__.load({
             state.ticks++
             if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
             if (rms > 0.012) {
+              silenceAt.current = Date.now()
               state.quiet = 0
               state.speech = true
             } else if (state.speech) {
@@ -701,15 +705,40 @@ window.__ModuleLoader__.load({
           processor.connect(silence)
           silence.connect(context.destination)
           capture.current = state
-          setPhase('recording')
+          setMicOn(true)
         } catch (error) {
-          setPhase('idle')
+          setMicOn(false)
           const state = micFailure(error)
           if (state !== 'unknown') setMic({ state })
           setNotice(state === 'nodevice'
             ? t('error.noDevice')
             : t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
         }
+      }
+
+      async function stopListening() {
+        setMicOn(false)
+        const state = capture.current
+        capture.current = null
+        if (state === null) return
+        const tail = state.frames.slice()
+        await teardown(state)
+        // A phrase still in flight when the button was pressed deserves to land
+        // before the turn is sent.
+        if (heard.current.trim() === '') {
+          const joined = flatten(tail)
+          if (joined !== null && joined.length > 1600) await transcribeSegment(tail, state.rate)
+        }
+        if (heard.current.trim() !== '') await submitLive()
+      }
+
+      function clearChat() {
+        abort.current?.abort()
+        abort.current = null
+        setTurns([])
+        setLiveText('')
+        setNotice(null)
+        setPhase('idle')
       }
 
       function submitDraft() {
@@ -730,7 +759,7 @@ window.__ModuleLoader__.load({
         }, t('window.title'))
       }
 
-      const state = phase === 'recording' ? 'working' : phase === 'thinking' ? 'working' : status.state
+      const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
       const micBlocked = mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure'
       const micText = mic.state === 'granted' ? t('mic.granted')
@@ -746,8 +775,8 @@ window.__ModuleLoader__.load({
           : mic.state === 'insecure' ? t('mic.insecureHint')
             : mic.state === 'nodevice' ? t('mic.blockedVoice')
               : null
-      const detail = phase === 'recording'
-        ? t('status.working')
+      const detail = micOn
+        ? t('status.listening')
         : phase === 'thinking'
           ? t('status.thinking')
           : status.state === 'ready'
@@ -762,6 +791,14 @@ window.__ModuleLoader__.load({
         h('header', { className: 'dshv-header' },
           h('span', { className: 'dshv-dot', 'data-state': dot, 'aria-hidden': 'true' }),
           h('h2', { className: 'dshv-title' }, t('window.title')),
+          h('button', {
+            className: 'dshv-btn',
+            'data-tone': 'ghost',
+            onClick: clearChat,
+            disabled: turns.length === 0 && live === '',
+            title: t('window.clear'),
+            'aria-label': t('window.clear'),
+          }, t('window.clear')),
           h('button', {
             className: 'dshv-btn',
             'data-tone': 'ghost',
@@ -785,7 +822,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dshv-mic-label' }, t('mic.label')),
                 h('span', { className: 'dshv-mic-value' }, micText)),
               micHint === null ? null : h('p', { className: 'dshv-mic-hint' }, micHint)),
-            phase === 'recording'
+            micOn
               ? h('div', { className: 'dshv-level', 'aria-hidden': 'true' },
                 h('span', { className: 'dshv-level-fill', style: { width: `${Math.round(level * 100)}%` } }))
               : null,
@@ -806,7 +843,7 @@ window.__ModuleLoader__.load({
             live === '' ? null : h('div', { className: 'dshv-row', 'data-role': 'user', 'data-live': 'true' },
               h('span', { className: 'dshv-who' }, t('text.you')),
               h('p', { className: 'dshv-text' }, live),
-              phase === 'recording' ? h('span', { className: 'dshv-live-dot', 'aria-hidden': 'true' }) : null),
+              micOn ? h('span', { className: 'dshv-live-dot', 'aria-hidden': 'true' }) : null),
             turns.map((turn, index) => h('div', {
                 key: `${index}-${turn.role}`,
                 className: 'dshv-row',
@@ -818,13 +855,13 @@ window.__ModuleLoader__.load({
           h('footer', { className: 'dshv-footer' },
             h('button', {
               className: 'dshv-btn',
-              'data-tone': phase === 'recording' ? undefined : 'primary',
-              'data-recording': phase === 'recording' ? 'true' : 'false',
-              disabled: phase === 'thinking' || status.state === 'offline' || status.state === 'missing' || (micBlocked && phase !== 'recording'),
-              onClick: () => { void toggleMic() },
-              title: phase === 'recording' ? t('mic.stop') : t('mic.start'),
-              'aria-pressed': phase === 'recording' ? 'true' : 'false',
-            }, phase === 'recording' ? '■' : '●'),
+              'data-tone': micOn ? undefined : 'primary',
+              'data-recording': micOn ? 'true' : 'false',
+              disabled: status.state === 'offline' || status.state === 'missing' || (micBlocked && !micOn),
+              onClick: () => { void (micOn ? stopListening() : startListening()) },
+              title: micOn ? t('mic.stop') : t('mic.start'),
+              'aria-pressed': micOn ? 'true' : 'false',
+            }, micOn ? '■' : '●'),
             h('input', {
               className: 'dshv-input',
               value: draft,

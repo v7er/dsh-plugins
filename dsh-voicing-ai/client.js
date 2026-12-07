@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
       'activity.waiting': 'Sending in {seconds}s',
       'activity.sending': 'Sending',
       'activity.thinking': 'Thinking',
+      'activity.replying': 'Replying',
       'activity.speaking': 'Speaking',
       'status.thinking': 'Thinking…',
       'mic.start': 'Start recording',
@@ -81,6 +82,7 @@ window.__ModuleLoader__.load({
       'activity.waiting': '{seconds} 秒后发送',
       'activity.sending': '正在发送',
       'activity.thinking': '正在思考',
+      'activity.replying': '正在回复',
       'activity.speaking': '正在播报',
       'status.thinking': '正在思考…',
       'mic.start': '开始录音',
@@ -191,7 +193,8 @@ window.__ModuleLoader__.load({
 .dshv-activity[data-state="talking"] .dshv-activity-text { color: var(--dsw-alias-state-success-primary); }
 .dshv-activity[data-state="waiting"] .dshv-activity-text { color: var(--dsw-alias-state-warn-primary); }
 .dshv-activity[data-state="sending"] .dshv-activity-text,
-.dshv-activity[data-state="thinking"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
+.dshv-activity[data-state="thinking"] .dshv-activity-text,
+.dshv-activity[data-state="replying"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
 .dshv-activity[data-state="speaking"] .dshv-activity-text { color: var(--dsw-alias-label-primary); }
 .dshv-mic {
   position: relative;
@@ -481,6 +484,7 @@ window.__ModuleLoader__.load({
       const [voiceOn, setVoiceOn] = React.useState(true)
       const [activity, setActivity] = React.useState('idle')
       const [remain, setRemain] = React.useState(2)
+      const [streaming, setStreaming] = React.useState(false)
       const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
@@ -666,6 +670,7 @@ window.__ModuleLoader__.load({
         abort.current = controller
         let started = false
         spoken.current = ''
+        setStreaming(false)
         try {
           await streamTurn(payload, (event) => {
             if (event.kind === 'transcript') {
@@ -673,6 +678,7 @@ window.__ModuleLoader__.load({
             } else if (event.kind === 'delta') {
               if (!started) {
                 started = true
+                setStreaming(true)
                 append('assistant', event.text)
               } else {
                 patchLast(event.text)
@@ -695,6 +701,7 @@ window.__ModuleLoader__.load({
         } finally {
           abort.current = null
           busy.current = false
+          setStreaming(false)
           setPhase('idle')
         }
       }
@@ -983,15 +990,19 @@ window.__ModuleLoader__.load({
 
       const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
-      const shown = phase === 'thinking' ? 'thinking' : speaking.current ? 'speaking' : activity
-      const activityGlyph = shown === 'talking' ? '🎤'
+      const shown = phase === 'thinking'
+        ? (streaming ? 'replying' : 'sending')
+        : speaking.current ? 'speaking' : activity
+      const activityGlyph = shown === 'replying' ? '💬'
+        : shown === 'talking' ? '🎤'
         : shown === 'speech' ? '🗣'
         : shown === 'waiting' ? '⏳'
           : shown === 'sending' ? '⇡'
             : shown === 'thinking' ? '…'
               : shown === 'speaking' ? '🔊'
                 : '🎙'
-      const activityText = shown === 'talking' ? t('activity.talking')
+      const activityText = shown === 'replying' ? t('activity.replying')
+        : shown === 'talking' ? t('activity.talking')
         : shown === 'speech' ? t('activity.speech')
         : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })
           : shown === 'sending' ? t('activity.sending')
@@ -1064,7 +1075,7 @@ window.__ModuleLoader__.load({
             'aria-label': t('window.close'),
           }, '×')),
         collapsed ? null : h(React.Fragment, null,
-          micOn || phase === 'thinking'
+          micOn || phase !== 'idle'
             ? h('div', { className: 'dshv-activity', 'data-state': shown, role: 'status', 'aria-live': 'polite' },
               h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, activityGlyph),
               h('span', { className: 'dshv-activity-text' }, activityText))

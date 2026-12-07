@@ -6,7 +6,9 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
 - **Microphone** — press ● to record, ■ to stop and send. The clip is converted to 16 kHz mono WAV in the browser before it is sent.
-- **Transcript** — the Host transcribes the clip with the local model and returns the text as soon as it is ready.
+- **Live transcript** — while recording, a quiet gap of about 0.85 s after speech closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`. The text appears under "You" as you keep talking, with a pulsing dot for the phrase still open.
+- **Final pass** — pressing ■ sends the whole clip through the turn route, which returns the authoritative transcript plus the reply. The live preview is replaced by that final text.
+- **Level meter** — a thin bar at the bottom of the microphone strip moves with the input. A flat bar means the device is open but silent, which is the difference between "the microphone is not capturing" and "nothing was said".
 - **Reply** — the model's answer streams in word by word under the transcript.
 - **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.
 - **Status** — the dot and the line under the title report Ollama reachability and whether the model is pulled.
@@ -33,6 +35,7 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 ## Routes
 
 - `GET /dsh-voicing-ai/status` — Ollama reachability and whether the model is pulled.
+- `POST /dsh-voicing-ai/transcribe` — one clip, `{ audio }` to `{ text }`. Used for live phrases.
 - `POST /dsh-voicing-ai/turn` — one turn, answered as server-sent events. Body: `{ audio?: base64 WAV, text?: string, history?: [{ role, content }] }`. Events: `transcript`, `prompt`, `delta`, `done`, `error`.
 - `/voicing open` and `/voicing status` — the same state through a slash command.
 
@@ -43,6 +46,8 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 3. The Host sends the clip to Ollama's `POST /v1/audio/transcriptions` as multipart form data. That route chunks audio at pauses and is the accurate one; the chat route drops sentences past about twenty seconds.
 4. The Host then calls `POST /api/chat` with the transcript plus the last eight turns, streaming.
 5. The reply is relayed to the window as SSE `delta` events.
+
+While the device is open, the same transcription route is called per phrase so text lands before the user stops talking. A phrase is sent only when it holds at least 0.35 s of audio, and at most three phrases wait in the queue, so a slow machine drops captions rather than falling minutes behind.
 
 ## Limits
 

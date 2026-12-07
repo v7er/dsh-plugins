@@ -199,6 +199,29 @@ export function apply(ctx: any, config: any = {}) {
     },
   }), 'dsh-voicing-ai: status route')
 
+  // A live segment: text only. The window sends one whenever a phrase ends, so
+  // the transcript paints while the user keeps talking.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-voicing-ai/transcribe',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      try {
+        const body = await readJson(req)
+        if (typeof body.audio !== 'string' || body.audio === '') throw new Error('audio required')
+        const audio = Buffer.from(body.audio, 'base64')
+        if (audio.length > MAX_AUDIO_BYTES) throw new Error('audio clip too large')
+        const text = await transcribe(read(), audio, AbortSignal.timeout(30_000))
+        sendJson(res, 200, { text })
+      } catch (error) {
+        sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }), 'dsh-voicing-ai: live transcribe route')
+
   // One turn: optional audio in, streamed reply text out as server-sent events.
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

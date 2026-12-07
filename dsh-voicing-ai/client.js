@@ -149,6 +149,7 @@ window.__ModuleLoader__.load({
 }
 .dshv-note[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
 .dshv-mic {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -205,6 +206,33 @@ window.__ModuleLoader__.load({
   margin: 0;
 }
 .dshv-row[data-role="assistant"] .dshv-text { color: var(--dsw-alias-label-secondary); }
+.dshv-row[data-live="true"] .dshv-text { color: var(--dsw-alias-label-secondary); }
+.dshv-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-state-success-primary);
+  animation: dshv-pulse 1200ms ease-in-out infinite;
+}
+.dshv-level {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: transparent;
+}
+.dshv-level-fill {
+  display: block;
+  height: 100%;
+  background: var(--dsw-alias-state-success-primary);
+  transition: width 90ms linear;
+}
+@keyframes dshv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .dshv-live-dot { animation: none; }
+  .dshv-level-fill { transition: none; }
+}
 .dshv-empty { padding: 16px 4px; text-align: left; }
 .dshv-empty strong {
   display: block;
@@ -402,9 +430,14 @@ window.__ModuleLoader__.load({
       const [mic, setMic] = React.useState({ state: 'checking' })
       const [notice, setNotice] = React.useState(null)
       const [draft, setDraft] = React.useState('')
+      const [live, setLive] = React.useState('')
+      const [level, setLevel] = React.useState(0)
       const capture = React.useRef(null)
       const abort = React.useRef(null)
       const body = React.useRef(null)
+      const heard = React.useRef('')
+      const jobs = React.useRef([])
+      const working = React.useRef(false)
 
       const append = React.useCallback((role, text) => {
         setTurns((current) => [...current.slice(-19), { role, text }])
@@ -474,14 +507,14 @@ window.__ModuleLoader__.load({
         void readMic()
         return () => {
           abort.current?.abort()
-          void stopCapture(capture.current, false)
+          void teardown(capture.current)
           capture.current = null
         }
       }, [check])
 
       React.useEffect(() => {
         if (body.current !== null) body.current.scrollTop = body.current.scrollHeight
-      }, [turns, phase])
+      }, [turns, phase, live])
 
       async function run(payload) {
         if (phase !== 'idle') return
@@ -516,8 +549,23 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function stopCapture(state, send) {
-        if (state === null) return null
+      /** Flatten captured frames into one buffer; returns null for an empty clip. */
+      function flatten(frames) {
+        let total = 0
+        for (const frame of frames) total += frame.length
+        if (total === 0) return null
+        const joined = new Float32Array(total)
+        let offset = 0
+        for (const frame of frames) {
+          joined.set(frame, offset)
+          offset += frame.length
+        }
+        return joined
+      }
+
+      /** Close the audio graph and release the device. */
+      async function teardown(state) {
+        if (state === null) return
         try {
           state.processor.disconnect()
           state.source.disconnect()
@@ -526,41 +574,84 @@ window.__ModuleLoader__.load({
           // already torn down
         }
         for (const track of state.stream.getTracks()) track.stop()
-        const rate = state.context.sampleRate
         try {
           await state.context.close()
         } catch {
           // already closed
         }
-        let total = 0
-        for (const chunk of state.chunks) total += chunk.length
-        if (!send || total === 0) return null
-        const joined = new Float32Array(total)
-        let offset = 0
-        for (const chunk of state.chunks) {
-          joined.set(chunk, offset)
-          offset += chunk.length
-        }
-        return { wav: encodeWav(resample(joined, rate, 16000), 16000), seconds: total / rate }
       }
+
+      /** Send one finished phrase to the Host and append what it heard. */
+      const transcribeSegment = React.useCallback(async (frames, rate) => {
+        const joined = flatten(frames)
+        if (joined === null || joined.length < rate * 0.35) return
+        jobs.current.push(base64(encodeWav(resample(joined, rate, 16000), 16000)))
+        if (jobs.current.length > 3) jobs.current.shift()
+        if (working.current) return
+        working.current = true
+        try {
+          while (jobs.current.length > 0) {
+            const clip = jobs.current.shift()
+            try {
+              const response = await fetch(`${API}/transcribe`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ audio: clip }),
+              })
+              if (!response.ok) continue
+              const data = await response.json()
+              const text = typeof data?.text === 'string' ? data.text.trim() : ''
+              if (text === '') continue
+              heard.current = heard.current === '' ? text : `${heard.current} ${text}`
+              setLive(heard.current)
+            } catch {
+              // one lost phrase must not stop the rest
+            }
+          }
+        } finally {
+          working.current = false
+        }
+      }, [])
 
       async function toggleMic() {
         if (phase === 'recording') {
           setPhase('thinking')
-          const result = await stopCapture(capture.current, true)
+          const state = capture.current
           capture.current = null
-          if (result === null || result.seconds < 0.35) {
+          if (state !== null) {
+            const tail = state.frames.slice()
+            await teardown(state)
+            const joined = flatten(tail)
+            if (joined !== null && joined.length > 1600) {
+              void transcribeSegment(tail, state.rate)
+            }
+            if (joined === null || joined.length / state.rate < 0.35) {
+              setPhase('idle')
+              setLive('')
+              heard.current = ''
+              setNotice(t('error.empty'))
+              return
+            }
+            // Give the last phrase a moment to land before the final pass.
+            await Promise.race([
+              new Promise((resolve) => {
+                const wait = () => { if (!working.current) resolve(); else setTimeout(wait, 120) }
+                wait()
+              }),
+              new Promise((resolve) => setTimeout(resolve, 4000)),
+            ])
             setPhase('idle')
-            setNotice(t('error.empty'))
-            return
+            const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
+            await run({ audio: base64(encodeWav(resample(joined, state.rate, 16000), 16000)), history })
+            setLive('')
+            heard.current = ''
           }
-          setPhase('idle')
-          const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
-          await run({ audio: base64(result.wav), history })
           return
         }
         if (phase !== 'idle') return
         setNotice(null)
+        setLive('')
+        heard.current = ''
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -571,14 +662,45 @@ window.__ModuleLoader__.load({
           const processor = context.createScriptProcessor(4096, 1, 1)
           const silence = context.createGain()
           silence.gain.value = 0
-          const chunks = []
+          const state = {
+            stream,
+            context,
+            source,
+            processor,
+            silence,
+            rate: context.sampleRate,
+            frames: [],
+            speech: false,
+            quiet: 0,
+            ticks: 0,
+          }
+          // Silence closes a phrase, so its text can land while the user talks.
           processor.onaudioprocess = (event) => {
-            chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)))
+            const frame = new Float32Array(event.inputBuffer.getChannelData(0))
+            let sum = 0
+            for (let index = 0; index < frame.length; index++) sum += frame[index] * frame[index]
+            const rms = Math.sqrt(sum / frame.length)
+            state.frames.push(frame)
+            if (state.frames.length > 480) state.frames.shift()
+            state.ticks++
+            if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
+            if (rms > 0.012) {
+              state.quiet = 0
+              state.speech = true
+            } else if (state.speech) {
+              state.quiet++
+              if (state.quiet >= 10) {
+                state.speech = false
+                const phrase = state.frames.slice()
+                state.frames = state.frames.slice(-2)
+                void transcribeSegment(phrase, state.rate)
+              }
+            }
           }
           source.connect(processor)
           processor.connect(silence)
           silence.connect(context.destination)
-          capture.current = { stream, context, source, processor, silence, chunks }
+          capture.current = state
           setPhase('recording')
         } catch (error) {
           setPhase('idle')
@@ -663,6 +785,10 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dshv-mic-label' }, t('mic.label')),
                 h('span', { className: 'dshv-mic-value' }, micText)),
               micHint === null ? null : h('p', { className: 'dshv-mic-hint' }, micHint)),
+            phase === 'recording'
+              ? h('div', { className: 'dshv-level', 'aria-hidden': 'true' },
+                h('span', { className: 'dshv-level-fill', style: { width: `${Math.round(level * 100)}%` } }))
+              : null,
             mic.state === 'denied' || mic.state === 'prompt' || mic.state === 'nodevice'
               ? h('button', {
                 className: 'dshv-btn',
@@ -672,17 +798,23 @@ window.__ModuleLoader__.load({
               }, mic.state === 'checking' ? t('mic.checking') : t('mic.check'))
               : null),
           h('div', { className: 'dshv-body', ref: body, 'aria-live': 'polite' },
-            turns.length === 0
+            turns.length === 0 && live === ''
               ? h('div', { className: 'dshv-empty' },
                 h('strong', null, t('empty.title')),
                 h('span', null, t('empty.hint')))
-              : turns.map((turn, index) => h('div', {
+              : null,
+            live === '' ? null : h('div', { className: 'dshv-row', 'data-role': 'user', 'data-live': 'true' },
+              h('span', { className: 'dshv-who' }, t('text.you')),
+              h('p', { className: 'dshv-text' }, live),
+              phase === 'recording' ? h('span', { className: 'dshv-live-dot', 'aria-hidden': 'true' }) : null),
+            turns.map((turn, index) => h('div', {
                 key: `${index}-${turn.role}`,
                 className: 'dshv-row',
                 'data-role': turn.role,
               },
-                h('span', { className: 'dshv-who' }, turn.role === 'user' ? t('text.you') : t('text.assistant')),
-                h('p', { className: 'dshv-text' }, turn.text)))),
+              h('span', { className: 'dshv-who' }, turn.role === 'user' ? t('text.you') : t('text.assistant')),
+              h('p', { className: 'dshv-text' }, turn.text))),
+          ),
           h('footer', { className: 'dshv-footer' },
             h('button', {
               className: 'dshv-btn',
@@ -736,6 +868,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply, encodeWav, resample }
+    return { inject: ['slots', 'locale'], apply, encodeWav, resample, micBlocker, micFailure, VoicingWindow }
   },
 })

@@ -5,16 +5,17 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 ## What it does
 
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
-- **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2.5 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
+- **Talk with Space** — press Space to start, talk for as long as you like, press Space again to send. Pauses never cut the turn in this mode, so a long thought survives. Space is ignored while you type in a field, when the window is collapsed, or when it is combined with a modifier.
+- **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
 - **Clear chat** — the header button drops every turn and the live line, and aborts the turn in flight.
 - **Spoken replies** — each finished sentence of the reply is synthesized by the same model through `/v1/audio/speech` and queued for playback, so speech starts before the reply ends. 🔊 mutes and stops playback.
 - **Live transcript** — while recording, a quiet gap of about 0.85 s after speech closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`. The text appears under "You" as you keep talking, with a pulsing dot for the phrase still open.
-- **Send** — 2 s without a voiced frame, or pressing ■, sends the accumulated text as one turn. Noise alone never resets that clock, because only frames above the learned threshold count as voice. The turn route is text-only in that path; the audio is not re-transcribed, so nothing is duplicated.
+- **Send** — 2 s without a voiced frame, pressing Space a second time, or pressing ■ sends the accumulated text as one turn. Noise alone never resets that clock, because only frames above the learned threshold count as voice. The turn route is text-only in that path; the audio is not re-transcribed, so nothing is duplicated.
 - **Level meter** — a thin bar at the bottom of the microphone strip moves with the input. A flat bar means the device is open but silent, which is the difference between "the microphone is not capturing" and "nothing was said".
 - **Reply** — the model's answer streams in word by word under the transcript.
 - **Typed fallback** — the same input box accepts text, so a quiet room or a bad microphone is not a dead end.
 - **Status** — the dot and the line under the title report Ollama reachability and whether the model is pulled.
-- **Activity chip** — the line under the title always says what the window is doing: Listening, Hearing you, Sending in 2s, Sending, Thinking, Speaking. The countdown is the icon that the microphone has stopped hearing you and the turn is about to go.
+- **Activity chip** — the line under the title always says what the window is doing: Listening, Hearing you, Talking, Sending in 2s, Sending, Thinking, Speaking. The countdown is the icon that the microphone has stopped hearing you and the turn is about to go.
 - **Noise floor** — the first second after the microphone opens is calibration: the quietest fifth of it becomes the room's floor, and speech must exceed it by 3.5x. A fan, a street, or a fridge therefore no longer holds the turn open. The floor keeps drifting toward the quiet level while nothing is being said.
 - **Microphone permission** — a strip under the status line names the current microphone state: Allowed, Not asked yet, Blocked, Not available in this client, Needs a secure origin, or No microphone found. When capture is blocked, the strip explains the fix and offers **Check microphone**, which asks for capture once and releases it. The record button is disabled while capture cannot work; typed input stays available.
 

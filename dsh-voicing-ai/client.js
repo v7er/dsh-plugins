@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': 'Run: ollama pull {model}',
       'status.listening': 'Listening. Pause to send.',
       'activity.listening': 'Listening',
+      'activity.talking': 'Talking. Press Space to send.',
       'activity.speech': 'Hearing you',
       'activity.waiting': 'Sending in {seconds}s',
       'activity.sending': 'Sending',
@@ -75,6 +76,7 @@ window.__ModuleLoader__.load({
       'status.missingHint': '运行：ollama pull {model}',
       'status.listening': '正在聆听，停顿即发送。',
       'activity.listening': '正在聆听',
+      'activity.talking': '正在说话，按空格结束。',
       'activity.speech': '正在听你说',
       'activity.waiting': '{seconds} 秒后发送',
       'activity.sending': '正在发送',
@@ -185,7 +187,8 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
-.dshv-activity[data-state="speech"] .dshv-activity-text { color: var(--dsw-alias-state-success-primary); }
+.dshv-activity[data-state="speech"] .dshv-activity-text,
+.dshv-activity[data-state="talking"] .dshv-activity-text { color: var(--dsw-alias-state-success-primary); }
 .dshv-activity[data-state="waiting"] .dshv-activity-text { color: var(--dsw-alias-state-warn-primary); }
 .dshv-activity[data-state="sending"] .dshv-activity-text,
 .dshv-activity[data-state="thinking"] .dshv-activity-text { color: var(--dsw-alias-state-business-primary); }
@@ -478,6 +481,7 @@ window.__ModuleLoader__.load({
       const [voiceOn, setVoiceOn] = React.useState(true)
       const [activity, setActivity] = React.useState('idle')
       const [remain, setRemain] = React.useState(2)
+      const manual = React.useRef(false)
       const capture = React.useRef(null)
       const audio = React.useRef(null)
       const sources = React.useRef(new Set())
@@ -487,6 +491,7 @@ window.__ModuleLoader__.load({
       const voiceRef = React.useRef(true)
       const silenceAt = React.useRef(0)
       const submitting = React.useRef(false)
+      const busy = React.useRef(false)
       const abort = React.useRef(null)
       const body = React.useRef(null)
       const heard = React.useRef('')
@@ -653,7 +658,8 @@ window.__ModuleLoader__.load({
       }
 
       async function run(payload) {
-        if (phase !== 'idle') return
+        if (phase !== 'idle' || busy.current) return
+        busy.current = true
         setNotice(null)
         setPhase('thinking')
         const controller = new AbortController()
@@ -688,6 +694,7 @@ window.__ModuleLoader__.load({
           setNotice(error instanceof Error ? error.message : String(error))
         } finally {
           abort.current = null
+          busy.current = false
           setPhase('idle')
         }
       }
@@ -764,7 +771,7 @@ window.__ModuleLoader__.load({
 
       /** Send what has been heard so far as one turn, then keep listening. */
       const submitLive = React.useCallback(async () => {
-        if (submitting.current) return
+        if (submitting.current || busy.current) return
         const text = heard.current.trim()
         if (text === '') return
         submitting.current = true
@@ -788,6 +795,10 @@ window.__ModuleLoader__.load({
             setActivity('speech')
             return
           }
+          if (manual.current) {
+            setActivity('talking')
+            return
+          }
           if (heard.current.trim() !== '') {
             setActivity('waiting')
             setRemain(Math.max(0, Math.ceil((2000 - quietFor) / 500) / 2))
@@ -805,7 +816,7 @@ window.__ModuleLoader__.load({
 
       async function startListening() {
         setNotice(null)
-        setActivity('listening')
+        setActivity(manual.current ? 'talking' : 'listening')
         setLiveText('')
         silenceAt.current = Date.now()
         try {
@@ -894,6 +905,7 @@ window.__ModuleLoader__.load({
       }
 
       async function stopListening() {
+        manual.current = false
         setMicOn(false)
         setActivity('idle')
         stopSpeaking()
@@ -910,6 +922,36 @@ window.__ModuleLoader__.load({
         }
         if (heard.current.trim() !== '') await submitLive()
       }
+
+      /** Space starts a turn and Space ends it: talk as long as you like, pauses included. */
+      const toggleTalk = React.useCallback(() => {
+        if (micOn) {
+          void stopListening()
+          return
+        }
+        manual.current = true
+        setActivity('talking')
+        void startListening()
+      }, [micOn, stopListening, startListening])
+
+      const talkRef = React.useRef(toggleTalk)
+      talkRef.current = toggleTalk
+      const armed = React.useRef({ collapsed, open })
+      armed.current = { collapsed, open }
+
+      React.useEffect(() => {
+        const onKey = (event) => {
+          if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+          if (armed.current.collapsed || !armed.current.open) return
+          const target = event.target
+          if (target !== null && typeof target.closest === 'function'
+            && target.closest('input, textarea, select, [contenteditable="true"]') !== null) return
+          event.preventDefault()
+          talkRef.current()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [])
 
       function clearChat() {
         stopSpeaking()
@@ -942,13 +984,15 @@ window.__ModuleLoader__.load({
       const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
       const dot = state === 'checking' ? 'idle' : state
       const shown = phase === 'thinking' ? 'thinking' : speaking.current ? 'speaking' : activity
-      const activityGlyph = shown === 'speech' ? '🗣'
+      const activityGlyph = shown === 'talking' ? '🎤'
+        : shown === 'speech' ? '🗣'
         : shown === 'waiting' ? '⏳'
           : shown === 'sending' ? '⇡'
             : shown === 'thinking' ? '…'
               : shown === 'speaking' ? '🔊'
                 : '🎙'
-      const activityText = shown === 'speech' ? t('activity.speech')
+      const activityText = shown === 'talking' ? t('activity.talking')
+        : shown === 'speech' ? t('activity.speech')
         : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })
           : shown === 'sending' ? t('activity.sending')
             : shown === 'thinking' ? t('activity.thinking')

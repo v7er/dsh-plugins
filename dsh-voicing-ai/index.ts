@@ -30,6 +30,7 @@ interface VoicingConfig {
   language: string
   systemPrompt: string
   keepAlive: string
+  voice: string
 }
 
 function readConfig(): VoicingConfig {
@@ -47,6 +48,7 @@ function readConfig(): VoicingConfig {
     language: text(raw.language, 'en'),
     systemPrompt: text(raw.systemPrompt, SYSTEM_PROMPT),
     keepAlive: text(raw.keepAlive, '10m'),
+    voice: text(raw.voice, 'female-american-english'),
   }
 }
 
@@ -76,6 +78,33 @@ function sendJson(res: any, status: number, body: any) {
     'content-length': Buffer.byteLength(data),
   })
   res.end(data)
+}
+
+/**
+ * Ollama streams a WAV whose header carries a placeholder length, so the browser
+ * cannot decode it as a file. Return the PCM payload and its rate instead.
+ */
+function pcmPayload(wav: Buffer): { pcm: Buffer; rate: number } | undefined {
+  if (wav.length < 44 || wav.subarray(0, 4).toString('ascii') !== 'RIFF') return undefined
+  const rate = wav.readUInt32LE(24)
+  const marker = wav.indexOf('data', 12, 'ascii')
+  if (marker === -1) return undefined
+  return { pcm: wav.subarray(marker + 8), rate }
+}
+
+/** One spoken sentence, as raw 16-bit mono PCM. */
+async function synthesize(config: VoicingConfig, text: string, signal: AbortSignal): Promise<{ pcm: Buffer; rate: number }> {
+  const response = await fetch(`${config.ollamaUrl}/v1/audio/speech`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: config.model, input: text, voice: config.voice }),
+    signal,
+  })
+  if (!response.ok) throw new Error(`speech failed: HTTP ${response.status} ${await response.text()}`)
+  const wav = Buffer.from(await response.arrayBuffer())
+  const payload = pcmPayload(wav)
+  if (payload === undefined) throw new Error('speech returned no PCM payload')
+  return payload
 }
 
 /** Build the multipart body Ollama's transcription route expects, without a form library. */
@@ -221,6 +250,40 @@ export function apply(ctx: any, config: any = {}) {
       }
     },
   }), 'dsh-voicing-ai: live transcribe route')
+
+  // One spoken sentence: text in, raw PCM out. The window queues the buffer
+  // behind whatever is already playing.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-voicing-ai/speak',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      const controller = new AbortController()
+      res.on('close', () => {
+        if (!res.writableEnded) controller.abort()
+      })
+      try {
+        const body = await readJson(req)
+        const text = typeof body.text === 'string' ? body.text.trim() : ''
+        if (text === '') throw new Error('text required')
+        const settings = read()
+        const { pcm, rate } = await synthesize(settings, text.slice(0, 600), controller.signal)
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'x-sample-rate': String(rate),
+          'x-channels': '1',
+          'cache-control': 'no-store',
+          'content-length': String(pcm.length),
+        })
+        res.end(pcm)
+      } catch (error) {
+        if (!res.headersSent) sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }), 'dsh-voicing-ai: speak route')
 
   // One turn: optional audio in, streamed reply text out as server-sent events.
   ctx.effect(() => ctx.webServer.register({

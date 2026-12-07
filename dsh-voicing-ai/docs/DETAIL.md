@@ -7,6 +7,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
 - **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2.5 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
 - **Clear chat** — the header button drops every turn and the live line, and aborts the turn in flight.
+- **Spoken replies** — each finished sentence of the reply is synthesized by the same model through `/v1/audio/speech` and queued for playback, so speech starts before the reply ends. 🔊 mutes and stops playback.
 - **Live transcript** — while recording, a quiet gap of about 0.85 s after speech closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`. The text appears under "You" as you keep talking, with a pulsing dot for the phrase still open.
 - **Send** — 2.5 s of quiet, or pressing ■, sends the accumulated text as one turn. The turn route is text-only in that path; the audio is not re-transcribed, so nothing is duplicated.
 - **Level meter** — a thin bar at the bottom of the microphone strip moves with the input. A flat bar means the device is open but silent, which is the difference between "the microphone is not capturing" and "nothing was said".
@@ -37,6 +38,7 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 
 - `GET /dsh-voicing-ai/status` — Ollama reachability and whether the model is pulled.
 - `POST /dsh-voicing-ai/transcribe` — one clip, `{ audio }` to `{ text }`. Used for live phrases.
+- `POST /dsh-voicing-ai/speak` — one sentence, `{ text }` to raw 16-bit mono PCM plus `x-sample-rate`. The WAV header Ollama streams carries a placeholder length, so only its PCM payload is returned.
 - `POST /dsh-voicing-ai/turn` — one turn, answered as server-sent events. Body: `{ audio?: base64 WAV, text?: string, history?: [{ role, content }] }`. Events: `transcript`, `prompt`, `delta`, `done`, `error`.
 - `/voicing open` and `/voicing status` — the same state through a slash command.
 
@@ -56,5 +58,6 @@ While the device is open, the same transcription route is called per phrase so t
 - One turn at a time per window; a second press is ignored while a turn runs.
 - The clip is capped at 12 MB, about four minutes of 16 kHz mono WAV.
 - Chat history is kept in the window and sent back each turn, capped at eight turns. It is not saved across reloads.
-- No speech playback: this is a text-out window. Speech output needs a `speech`-capable model and a playback path that is not built.
+- Speech is half-duplex: while a reply is playing the microphone frames are ignored, so the model never hears itself. Talking over the reply is not supported yet; use headphones and mute if the room echoes.
+- Speech is sentence-at-a-time. The first sentence can start about 0.1 s after it is generated, but the model must finish a sentence before it is queued.
 - The model is a 2B audio model. Expect good short answers and weak long reasoning.

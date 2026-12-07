@@ -18,6 +18,8 @@ window.__ModuleLoader__.load({
       'window.title': 'Voicing',
       'window.close': 'Close voicing window',
       'window.clear': 'Clear chat',
+      'window.mute': 'Mute replies',
+      'window.unmute': 'Speak replies',
       'window.collapse': 'Collapse',
       'window.expand': 'Expand',
       'status.checking': 'Checking Ollama…',
@@ -57,6 +59,8 @@ window.__ModuleLoader__.load({
       'window.title': '语音',
       'window.close': '关闭语音窗口',
       'window.clear': '清空对话',
+      'window.mute': '关闭语音播报',
+      'window.unmute': '开启语音播报',
       'window.collapse': '收起',
       'window.expand': '展开',
       'status.checking': '正在检查 Ollama…',
@@ -433,7 +437,14 @@ window.__ModuleLoader__.load({
       const [live, setLive] = React.useState('')
       const [level, setLevel] = React.useState(0)
       const [micOn, setMicOn] = React.useState(false)
+      const [voiceOn, setVoiceOn] = React.useState(true)
       const capture = React.useRef(null)
+      const audio = React.useRef(null)
+      const sources = React.useRef(new Set())
+      const playhead = React.useRef(0)
+      const speaking = React.useRef(false)
+      const spoken = React.useRef('')
+      const voiceRef = React.useRef(true)
       const silenceAt = React.useRef(0)
       const submitting = React.useRef(false)
       const abort = React.useRef(null)
@@ -519,6 +530,88 @@ window.__ModuleLoader__.load({
         if (body.current !== null) body.current.scrollTop = body.current.scrollHeight
       }, [turns, phase, live])
 
+      /** One playback context for the window, resumed on a user gesture. */
+      function audioContext() {
+        if (audio.current === null) {
+          const Ctor = window.AudioContext ?? window.webkitAudioContext
+          audio.current = new Ctor()
+        }
+        if (audio.current.state === 'suspended') void audio.current.resume()
+        return audio.current
+      }
+
+      /** Queue raw 16-bit mono PCM after whatever is already playing. */
+      function enqueuePcm(bytes, rate) {
+        const context = audioContext()
+        const count = Math.floor(bytes.length / 2)
+        if (count === 0) return
+        const buffer = context.createBuffer(1, count, rate)
+        const channel = buffer.getChannelData(0)
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        for (let index = 0; index < count; index++) channel[index] = view.getInt16(index * 2, true) / 32768
+        const source = context.createBufferSource()
+        source.buffer = buffer
+        source.connect(context.destination)
+        const start = Math.max(context.currentTime + 0.04, playhead.current)
+        source.start(start)
+        playhead.current = start + buffer.duration
+        sources.current.add(source)
+        speaking.current = true
+        source.onended = () => {
+          sources.current.delete(source)
+          speaking.current = sources.current.size > 0
+        }
+      }
+
+      function stopSpeaking() {
+        for (const source of sources.current) {
+          try {
+            source.stop()
+          } catch {
+            // already finished
+          }
+        }
+        sources.current.clear()
+        speaking.current = false
+        playhead.current = 0
+      }
+
+      /** Say one chunk. A failure stays silent rather than breaking the turn. */
+      const speak = React.useCallback(async (text) => {
+        if (!voiceRef.current || text.trim() === '') return
+        try {
+          const response = await fetch(`${API}/speak`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text }),
+          })
+          if (!response.ok) return
+          const rate = Number(response.headers.get('x-sample-rate')) || 24000
+          enqueuePcm(new Uint8Array(await response.arrayBuffer()), rate)
+        } catch {
+          // a missing voice must not cost the reply
+        }
+      }, [])
+
+      /** Split streamed text into sentences so speech starts before the reply ends. */
+      function flushSentences(final) {
+        let text = spoken.current
+        const boundary = /[.!?…]+["')\]]*\s/
+        for (;;) {
+          const match = boundary.exec(text)
+          if (match === null) break
+          const end = match.index + match[0].length
+          const sentence = text.slice(0, end).trim()
+          text = text.slice(end)
+          if (sentence !== '') void speak(sentence)
+        }
+        spoken.current = text
+        if (final && text.trim() !== '') {
+          void speak(text.trim())
+          spoken.current = ''
+        }
+      }
+
       async function run(payload) {
         if (phase !== 'idle') return
         setNotice(null)
@@ -526,6 +619,7 @@ window.__ModuleLoader__.load({
         const controller = new AbortController()
         abort.current = controller
         let started = false
+        spoken.current = ''
         try {
           await streamTurn(payload, (event) => {
             if (event.kind === 'transcript') {
@@ -537,8 +631,14 @@ window.__ModuleLoader__.load({
               } else {
                 patchLast(event.text)
               }
-            } else if (event.kind === 'done' && !started) {
-              append('assistant', event.text ?? '')
+              spoken.current += event.text
+              flushSentences(false)
+            } else if (event.kind === 'done') {
+              if (!started) {
+                started = true
+                append('assistant', event.text ?? '')
+              }
+              flushSentences(true)
             } else if (event.kind === 'error') {
               throw new Error(event.error)
             }
@@ -683,6 +783,11 @@ window.__ModuleLoader__.load({
             let sum = 0
             for (let index = 0; index < frame.length; index++) sum += frame[index] * frame[index]
             const rms = Math.sqrt(sum / frame.length)
+            if (speaking.current) {
+              if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
+              state.ticks++
+              return
+            }
             state.frames.push(frame)
             if (state.frames.length > 480) state.frames.shift()
             state.ticks++
@@ -718,6 +823,7 @@ window.__ModuleLoader__.load({
 
       async function stopListening() {
         setMicOn(false)
+        stopSpeaking()
         const state = capture.current
         capture.current = null
         if (state === null) return
@@ -733,6 +839,7 @@ window.__ModuleLoader__.load({
       }
 
       function clearChat() {
+        stopSpeaking()
         abort.current?.abort()
         abort.current = null
         setTurns([])
@@ -791,6 +898,19 @@ window.__ModuleLoader__.load({
         h('header', { className: 'dshv-header' },
           h('span', { className: 'dshv-dot', 'data-state': dot, 'aria-hidden': 'true' }),
           h('h2', { className: 'dshv-title' }, t('window.title')),
+          h('button', {
+            className: 'dshv-btn',
+            'data-tone': 'ghost',
+            onClick: () => {
+              const next = !voiceOn
+              setVoiceOn(next)
+              voiceRef.current = next
+              if (!next) stopSpeaking()
+            },
+            title: voiceOn ? t('window.mute') : t('window.unmute'),
+            'aria-label': voiceOn ? t('window.mute') : t('window.unmute'),
+            'aria-pressed': voiceOn ? 'true' : 'false',
+          }, voiceOn ? '🔊' : '🔇'),
           h('button', {
             className: 'dshv-btn',
             'data-tone': 'ghost',

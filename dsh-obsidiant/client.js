@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
       'stop': 'Stop',
       'noDocker': 'Docker is not running. Start OrbStack or Docker Desktop, then retry.',
       'noImage': 'Image {image} is missing. Build it once: docker build -t {image} on the plugin docker folder.',
-      'failed': 'Could not start Obsidian.',
+      'stale': 'The Obsidian Host half is outdated. Reload the plugin or restart DSH once.',
       'checking': 'Checking…',
       'retry': 'Retry',
       'refresh': 'Refresh the stream',
@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
       'stop': '停止',
       'noDocker': 'Docker 没有运行。启动 OrbStack 或 Docker Desktop 后重试。',
       'noImage': '镜像 {image} 不存在。先在插件 docker 目录执行：docker build -t {image} .',
-      'failed': '无法启动 Obsidian。',
+      'stale': 'Obsidian 的主进程部分已过期。重新加载插件，或重启一次 DSH。',
       'checking': '检查中…',
       'retry': '重试',
       'refresh': '刷新画面',
@@ -75,6 +75,21 @@ window.__ModuleLoader__.load({
       .dsho-actions { display: flex; align-items: center; gap: 8px; }
     `
 
+    // Read a JSON body without assuming one: a missing route answers with an
+    // empty body, and the raw JSON parse error hides the real cause.
+    async function readJson(response) {
+      const text = await response.text()
+      let data = null
+      try {
+        data = text === '' ? null : JSON.parse(text)
+      } catch {
+        data = null
+      }
+      if (!response.ok) throw new Error(data !== null && typeof data.error === 'string' ? data.error : `HTTP ${response.status}`)
+      if (data === null || typeof data !== 'object') throw new Error('Empty response')
+      return data
+    }
+
     function ObsidianIcon({ size }) {
       return h('svg', {
         viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
@@ -94,14 +109,13 @@ window.__ModuleLoader__.load({
 
       const refresh = React.useCallback(async () => {
         try {
-          const response = await fetch(API + '/status')
-          const data = await response.json()
-          if (data !== null && typeof data === 'object') setStatus(data)
-          else throw new Error('bad status')
+          const data = await readJson(await fetch(API + '/status'))
+          if (typeof data.docker !== 'boolean') throw new Error(t('stale'))
+          setStatus(data)
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))
         }
-      }, [])
+      }, [t])
 
       // Reload the noVNC frame and re-read the Host state without touching DSH.
       const retry = React.useCallback(async () => {
@@ -119,8 +133,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: '{}',
           })
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.error ?? t('failed'))
+          await readJson(response)
           await refresh()
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))

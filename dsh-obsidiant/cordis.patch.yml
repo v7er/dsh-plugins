@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-obsidiant
+      name: '@local/dsh-obsidiant'

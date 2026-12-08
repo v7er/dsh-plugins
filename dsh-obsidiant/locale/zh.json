@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Obsidian",
+    "description": "在侧栏 Linear 之后打开 Obsidian，并在右侧栏嵌入网页仓库。",
+    "detail": "docs/DETAIL.md"
+  }
+}

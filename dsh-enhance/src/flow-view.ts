@@ -11,12 +11,16 @@ import {
 } from '@xyflow/react'
 import flowCss from '@xyflow/react/dist/style.css?inline'
 import {
-  buildFlowGraph, type FlowDetail, type FlowGraph, type FlowNodeData, type FlowPersistEvent, type FlowSnapshot,
-  type FlowStatus, type FlowTodo,
+  buildFlowGraph, shellDetailBody, type FlowDetail, type FlowGraph, type FlowNodeData, type FlowPersistEvent,
+  type FlowSnapshot, type FlowStatus, type FlowTodo,
 } from './flow-graph'
 import { MOCK_FLOW_SNAPSHOT, MOCK_FLOW_TODOS } from './flow-mock'
+import { parseFlowMarkdown } from './flow-markdown'
 
 const h: any = React.createElement
+
+/** Tools whose detail is a shell command, rendered as a terminal block. */
+const FLOW_SHELL_RE = /bash|shell|exec|run|command|terminal|pwsh/u
 
 type FlowTranslate = (key: string, params?: Record<string, string | number>) => string
 type FlowRenderSlot = (key: string, owner: object, opts?: { only?: string }) => React.ReactNode
@@ -171,21 +175,26 @@ function TaskCard({ data, t }: { data: FlowCardData; t: FlowTranslate }) {
     ),
     ),
     h('div', { className: 'dsh-flow-group-rows' },
-      checks.map((check) => h('button', {
-        key: check.id,
-        type: 'button',
-        className: `dsh-flow-row nodrag nopan depth-1${data.selectedId === check.id ? ' is-selected' : ''}`,
-        onClick: () => { data.onSelect?.(check.id) },
-        onPointerDown: (event: React.PointerEvent) => { event.stopPropagation() },
-        'aria-label': `${check.title} · ${statusLabel(check.status, t)}`,
-      },
-      h('span', { className: 'dsh-flow-row-icon' }, h(FlowIcon, { name: check.icon })),
-      h('span', {
-        className: `dsh-flow-row-title${check.tool !== undefined && /bash|shell|exec|run|command|terminal|pwsh/u.test(check.tool) ? ' is-code' : ''}`,
-      }, check.title),
-      check.meta === undefined || check.meta === '' ? null : h('span', { className: 'dsh-flow-row-meta' }, check.meta),
-      h('span', { className: `dsh-flow-row-status is-${check.status}` }, statusIcon(check.status, t)),
-      )),
+      checks.map((check) => {
+        const shell = check.tool !== undefined && FLOW_SHELL_RE.test(check.tool)
+        return h('button', {
+          key: check.id,
+          type: 'button',
+          className: `dsh-flow-row nodrag nopan depth-1${data.selectedId === check.id ? ' is-selected' : ''}`,
+          onClick: () => { data.onSelect?.(check.id) },
+          onPointerDown: (event: React.PointerEvent) => { event.stopPropagation() },
+          'aria-label': `${shell ? check.title.replace(/^>\s?/u, '') : check.title} · ${statusLabel(check.status, t)}`,
+        },
+        h('span', { className: 'dsh-flow-row-icon' }, h(FlowIcon, { name: check.icon })),
+        shell
+          ? h('span', { className: 'dsh-flow-row-title is-shell' },
+              h('span', { className: 'dsh-flow-row-prompt', 'aria-hidden': true }, '$'),
+              h('span', { className: 'dsh-flow-row-cmd' }, check.title.replace(/^>\s?/u, '')))
+          : h('span', { className: 'dsh-flow-row-title' }, check.title),
+        check.meta === undefined || check.meta === '' ? null : h('span', { className: 'dsh-flow-row-meta' }, check.meta),
+        h('span', { className: `dsh-flow-row-status is-${check.status}` }, statusIcon(check.status, t)),
+        )
+      }),
     ),
     h(Handle, { type: 'source', position: Position.Bottom, className: 'dsh-flow-handle' }),
   )
@@ -405,37 +414,116 @@ function FlowCanvas({ graph, t, selectedId, onSelect, detailOpen }: {
   h(Controls, { showInteractive: false }))
 }
 
-function FlowDetailPanel({ t, detail, onClose }: { t: FlowTranslate; detail: FlowDetail; onClose: () => void }) {
+// Underscore emphasis is left out on purpose: `snake_case` and `__init__` are
+// common in this prose and would turn into italics.
+const FLOW_MD_INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\)|\*[^*\n]+\*)/u
+
+// Links keep their label unless the target is a safe scheme; no HTML is ever parsed.
+function flowMarkdownInline(text: string, prefix: string): any[] {
+  const nodes: any[] = []
+  const pattern = new RegExp(FLOW_MD_INLINE.source, 'gu')
+  let last = 0
+  let index = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) nodes.push(text.slice(last, match.index))
+    const token = match[0]
+    const key = `${prefix}-${index}`
+    index += 1
+    if (token.startsWith('`')) {
+      nodes.push(h('code', { key, className: 'dsh-flow-md-inline' }, token.slice(1, -1)))
+    } else if (token.startsWith('**')) {
+      nodes.push(h('strong', { key }, token.slice(2, -2)))
+    } else if (token.startsWith('[')) {
+      const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/u.exec(token)
+      const href = link?.[2] ?? ''
+      nodes.push(/^(?:https?:|mailto:)/iu.test(href)
+        ? h('a', { key, href, target: '_blank', rel: 'noreferrer noopener' }, link?.[1] ?? '')
+        : token)
+    } else {
+      nodes.push(h('em', { key }, token.slice(1, -1)))
+    }
+    last = match.index + token.length
+  }
+  if (last < text.length) nodes.push(text.slice(last))
+  return nodes
+}
+
+function FlowMarkdown({ text }: { text: string }) {
+  const blocks = React.useMemo(() => parseFlowMarkdown(text), [text])
+  return h('div', { className: 'dsh-flow-md' }, ...blocks.map((block, index) => {
+    const key = `md-${index}`
+    if (block.kind === 'code') return h('pre', { key, className: 'dsh-flow-md-code' }, h('code', null, block.text))
+    if (block.kind === 'heading') {
+      return h(`h${Math.min(block.level, 6)}`, { key, className: `dsh-flow-md-h${Math.min(block.level, 3)}` },
+        ...flowMarkdownInline(block.text, key))
+    }
+    if (block.kind === 'list') {
+      return h(block.ordered ? 'ol' : 'ul', { key, className: 'dsh-flow-md-list' },
+        ...block.items.map((item, itemIndex) => h('li', { key: `${key}-${itemIndex}` }, ...flowMarkdownInline(item, `${key}-${itemIndex}`))))
+    }
+    if (block.kind === 'quote') return h('blockquote', { key, className: 'dsh-flow-md-quote' }, ...flowMarkdownInline(block.text, key))
+    if (block.kind === 'rule') return h('div', { key, className: 'dsh-flow-md-rule', role: 'separator' })
+    return h('p', { key, className: 'dsh-flow-md-para' }, ...flowMarkdownInline(block.text, key))
+  }))
+}
+
+function FlowDetailBody({ t, detail }: { t: FlowTranslate; detail: FlowDetail }) {
   const renderSlot = React.useContext(FlowRenderSlotContext)
-  const badgeRef = React.useRef<HTMLDivElement | null>(null)
   const isResponse = detail.id === 'response-detail' && detail.turn !== undefined
-  React.useEffect(() => {
-    if (!isResponse) return undefined
-    const frame = requestAnimationFrame(() => {
-      badgeRef.current?.querySelector<HTMLElement>('[data-turn-stats]')?.click()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [isResponse, detail.id])
-  return h('aside', { className: 'dsh-flow-detail', role: 'region', 'aria-label': t('flow.detail') },
-    h('div', { className: 'dsh-flow-detail-head' },
-      h('div', { className: 'dsh-flow-detail-heading' },
-        h('span', { className: 'dsh-flow-detail-title' }, detail.title),
-        detail.subtitle === undefined || detail.subtitle === '' ? null : h('span', { className: 'dsh-flow-detail-subtitle' }, detail.subtitle),
-      ),
-      statusIcon(detail.status, t),
-      h('button', {
-        type: 'button',
-        className: 'dsh-flow-detail-close',
-        'aria-label': t('flow.close'),
-        onClick: onClose,
-      }, h(FlowIcon, { name: 'close' })),
-    ),
+  const shell = detail.tool !== undefined && FLOW_SHELL_RE.test(detail.tool) ? shellDetailBody(detail.body) : null
+  return h(React.Fragment, null,
     detail.meta === undefined || detail.meta === '' ? null : h('div', { className: 'dsh-flow-detail-meta' }, detail.meta),
     isResponse
-      ? h('div', { className: 'dsh-flow-detail-badge', ref: badgeRef },
+      ? h('div', { className: 'dsh-flow-detail-badge' },
           renderSlot === undefined ? null : renderSlot('conversation.chat.turnTail', { turn: { turn: detail.turn }, seq: 0, openFile: () => {} }, { only: '@local/turn-stats' }))
       : null,
-    h('pre', { className: 'dsh-flow-detail-body' }, detail.body),
+    // Tool output is code, diffs, and logs: keep it verbatim. Prose gets Markdown.
+    detail.tool === undefined
+      ? h(FlowMarkdown, { text: detail.body })
+      : shell === null
+        ? h('pre', { className: 'dsh-flow-detail-body' }, detail.body)
+        : h('div', { className: 'dsh-flow-term' },
+            h('div', { className: 'dsh-flow-term-head' },
+              h('span', { className: 'dsh-flow-term-prompt', 'aria-hidden': true }, '$'),
+              h('code', { className: 'dsh-flow-term-cmd' }, shell.command)),
+            shell.rest === '' ? null : h('pre', { className: 'dsh-flow-detail-body' }, shell.rest)),
+  )
+}
+
+function FlowDetailHead({ t, detail, onClose }: { t: FlowTranslate; detail: FlowDetail; onClose?: () => void }) {
+  return h('div', { className: 'dsh-flow-detail-head' },
+    h('div', { className: 'dsh-flow-detail-heading' },
+      h('span', { className: 'dsh-flow-detail-title' }, detail.title),
+      detail.subtitle === undefined || detail.subtitle === '' ? null : h('span', { className: 'dsh-flow-detail-subtitle' }, detail.subtitle),
+    ),
+    statusIcon(detail.status, t),
+    onClose === undefined ? null : h('button', {
+      type: 'button',
+      className: 'dsh-flow-detail-close',
+      'aria-label': t('flow.close'),
+      onClick: onClose,
+    }, h(FlowIcon, { name: 'close' })),
+  )
+}
+
+function FlowDetailPanel({ t, detail, onClose }: { t: FlowTranslate; detail: FlowDetail; onClose: () => void }) {
+  return h('aside', { className: 'dsh-flow-detail', role: 'region', 'aria-label': t('flow.detail') },
+    h(FlowDetailHead, { t, detail, onClose }),
+    h(FlowDetailBody, { t, detail }),
+  )
+}
+
+function FlowDetailSplit({ t, first, response, onClose }: { t: FlowTranslate; first: FlowDetail; response: FlowDetail; onClose: () => void }) {
+  return h('aside', { className: 'dsh-flow-detail is-split', role: 'region', 'aria-label': t('flow.detail') },
+    h('section', { className: 'dsh-flow-detail-pane is-first' },
+      h(FlowDetailHead, { t, detail: first, onClose }),
+      h(FlowDetailBody, { t, detail: first }),
+    ),
+    h('section', { className: 'dsh-flow-detail-pane is-response' },
+      h(FlowDetailHead, { t, detail: response }),
+      h(FlowDetailBody, { t, detail: response }),
+    ),
   )
 }
 
@@ -450,7 +538,7 @@ function FlowEmpty({ t, running, unavailable }: { t: FlowTranslate; running: boo
   )
 }
 
-function FlowShell({ t, graph, running, selectedId, selectedTurn, onSelect, onClose, onTurnChange, unavailable, mock, onToggleMock }: {
+function FlowShell({ t, graph, running, selectedId, selectedTurn, onSelect, onClose, onTurnChange, unavailable, mock, onToggleMock, dismissed }: {
   t: FlowTranslate
   graph?: FlowGraph
   running: boolean
@@ -462,15 +550,31 @@ function FlowShell({ t, graph, running, selectedId, selectedTurn, onSelect, onCl
   unavailable?: boolean
   mock: boolean
   onToggleMock: () => void
+  dismissed: boolean
 }) {
-  const detail = selectedId === null ? undefined : graph?.detailById[selectedId]
+  const responseDetail = graph?.detailById['response-detail']
+  const selectedDetail = selectedId === null ? undefined : graph?.detailById[selectedId]
+  const firstDetail = selectedDetail !== undefined && selectedDetail.id !== 'response-detail'
+    ? selectedDetail
+    : selectedDetail === undefined && responseDetail !== undefined && graph !== undefined && graph.turn !== null
+      ? graph.detailById[graph.turn.id]
+      : undefined
+  const showResponse = responseDetail !== undefined && !dismissed
+  const showFirst = firstDetail !== undefined && !dismissed
+  const detailOpen = showResponse || showFirst
   return h('div', { className: 'dsh-flow-root', 'data-conversation-composer-overlay': '' },
     h('style', null, flowCss + FLOW_CSS),
-    h('div', { className: `dsh-flow-body${detail === undefined ? '' : ' has-detail'}` },
+    h('div', { className: `dsh-flow-body${detailOpen ? ' has-detail' : ''}` },
       graph === undefined || graph.nodes.length === 0
         ? h(FlowEmpty, { t, running, unavailable })
-        : h(ReactFlowProvider, null, h(FlowCanvas, { graph, t, selectedId, onSelect, detailOpen: detail !== undefined })),
-      detail === undefined ? null : h(FlowDetailPanel, { t, detail, onClose }),
+        : h(ReactFlowProvider, null, h(FlowCanvas, { graph, t, selectedId, onSelect, detailOpen })),
+      showResponse && showFirst && firstDetail !== undefined && responseDetail !== undefined
+        ? h(FlowDetailSplit, { t, first: firstDetail, response: responseDetail, onClose })
+        : showResponse && responseDetail !== undefined
+          ? h(FlowDetailPanel, { t, detail: responseDetail, onClose })
+          : showFirst && firstDetail !== undefined
+            ? h(FlowDetailPanel, { t, detail: firstDetail, onClose })
+            : null,
     ),
     h('div', { className: 'dsh-flow-footer' },
       h('div', { className: 'dsh-flow-footer-side' },
@@ -508,6 +612,7 @@ function FlowViewInner(props: FlowViewProps) {
   const running = mock ? false : liveRunning
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
   const [selectedTurn, setSelectedTurn] = React.useState<number | null>(null)
+  const [dismissed, setDismissed] = React.useState(false)
   const [storedEvents, setStoredEvents] = React.useState<readonly FlowPersistEvent[]>([])
   const [storedTurns, setStoredTurns] = React.useState<readonly number[]>([])
   const [storedRefresh, setStoredRefresh] = React.useState(0)
@@ -620,11 +725,16 @@ function FlowViewInner(props: FlowViewProps) {
     if (lastTurn.current !== turn) {
       lastTurn.current = turn
       setSelectedId(null)
+      setDismissed(false)
     }
   }, [graph.turn?.turn])
   React.useEffect(() => {
     if (selectedId !== null && graph.detailById[selectedId] === undefined) setSelectedId(null)
   }, [graph, selectedId])
+  const responseId = graph.detailById['response-detail']?.id
+  React.useEffect(() => {
+    if (responseId !== undefined) setDismissed(false)
+  }, [responseId])
   React.useEffect(() => {
     if (selectedId === null) return undefined
     const onKey = (event: KeyboardEvent): void => {
@@ -633,8 +743,8 @@ function FlowViewInner(props: FlowViewProps) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selectedId])
-  const onSelect = React.useCallback((id: string) => { setSelectedId(id) }, [])
-  const onClose = React.useCallback(() => { setSelectedId(null) }, [])
+  const onSelect = React.useCallback((id: string) => { setDismissed(false); setSelectedId(id) }, [])
+  const onClose = React.useCallback(() => { setDismissed(true); setSelectedId(null) }, [])
   const onTurnChange = React.useCallback((turn: number) => { setSelectedTurn(turn) }, [])
   const onToggleMock = React.useCallback(() => {
     const next = !mock
@@ -646,7 +756,7 @@ function FlowViewInner(props: FlowViewProps) {
   }, [mock])
   return h(FlowLocale.Provider, { value: t },
     h(FlowRenderSlotContext.Provider, { value: props.renderSlot },
-      h(FlowShell, { t, graph, running, selectedId, selectedTurn, onSelect, onClose, onTurnChange, mock, onToggleMock })))
+      h(FlowShell, { t, graph, running, selectedId, selectedTurn, onSelect, onClose, onTurnChange, mock, onToggleMock, dismissed })))
 }
 
 /**
@@ -666,6 +776,7 @@ export function FlowView(props: FlowViewProps) {
       unavailable: true,
       mock: false,
       onToggleMock: () => {},
+      dismissed: false,
     })
   }
   // Key by session so navigating between sessions remounts the view: turn
@@ -752,7 +863,9 @@ const FLOW_CSS = `
 .dsh-flow-row-status.is-error { color: var(--dsw-alias-state-error-primary); }
 .dsh-flow-row-status.is-idle { color: var(--dsw-alias-label-tertiary); }
 .dsh-flow-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dsh-flow-row-title.is-code { font-family: var(--ds-font-family-code); }
+.dsh-flow-row-title.is-shell { display: flex; align-items: center; gap: 6px; padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-layer-1); font-family: var(--ds-font-family-code); }
+.dsh-flow-row-prompt { flex: none; color: var(--dsw-alias-state-success-primary); font-weight: 600; }
+.dsh-flow-row-cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-flow-row-meta { flex: none; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .dsh-flow-status { display: inline-flex; flex: none; margin-left: auto; }
 .dsh-flow-status.is-running { color: var(--dsw-alias-state-business-primary); }
@@ -761,6 +874,9 @@ const FLOW_CSS = `
 .dsh-flow-status.is-idle { color: var(--dsw-alias-label-tertiary); }
 .dsh-flow-spin { animation: dsh-flow-spin 900ms linear infinite; }
 .dsh-flow-detail { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-left: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); overflow: hidden; }
+.dsh-flow-detail.is-split { display: grid; grid-template-rows: minmax(0, 1fr) 30%; gap: 0; padding: 0; }
+.dsh-flow-detail-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px 16px; overflow: hidden; }
+.dsh-flow-detail-pane.is-response { border-top: 1px solid var(--dsw-alias-border-l1); }
 .dsh-flow-detail-head { display: flex; align-items: flex-start; gap: 8px; flex: none; }
 .dsh-flow-detail-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .dsh-flow-detail-title { font-size: 13px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
@@ -770,6 +886,24 @@ const FLOW_CSS = `
 .dsh-flow-detail-close:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
 .dsh-flow-detail-meta { flex: none; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dsh-flow-detail-body { margin: 0; flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-flow-md { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-flow-md > * { margin: 0; }
+.dsh-flow-md-h1, .dsh-flow-md-h2 { font-size: 14px; line-height: 22px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-flow-md-h3 { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-flow-md-para { white-space: pre-wrap; }
+.dsh-flow-md-list { display: flex; flex-direction: column; gap: 2px; padding-left: 18px; }
+.dsh-flow-md-list li { padding-left: 2px; }
+.dsh-flow-md-quote { padding-left: 10px; border-left: 2px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-tertiary); }
+.dsh-flow-md-rule { height: 1px; background: var(--dsw-alias-border-l1); }
+.dsh-flow-md-code { padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1); overflow: auto; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); }
+.dsh-flow-md-inline { padding: 0 4px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-layer-3); font-family: var(--ds-font-family-code); font-size: 12px; }
+.dsh-flow-md a { color: var(--dsw-alias-link); text-decoration: none; }
+.dsh-flow-md a:hover { text-decoration: underline; }
+.dsh-flow-md a:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+.dsh-flow-term { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.dsh-flow-term-head { flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; overflow: auto; }
+.dsh-flow-term-prompt { flex: none; color: var(--dsw-alias-state-success-primary); font-weight: 600; }
+.dsh-flow-term-cmd { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); }
 .dsh-flow-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--dsw-alias-label-secondary); }
 .dsh-flow-empty-icon { display: inline-flex; color: var(--dsw-alias-label-tertiary); }
 .dsh-flow-empty-title { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); }

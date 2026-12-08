@@ -56,6 +56,8 @@ window.__ModuleLoader__.load({
       'board.project': 'Linear project',
       'board.chooseProject': 'Choose a project',
       'board.baseBranch': 'Base branch',
+      'board.labels': 'Labels',
+      'board.labelsPlaceholder': 'arcade, gamehub',
       'board.baseBranchHint': 'Defaults to origin/HEAD, then main.',
       'board.existingWorkspace': 'Existing workspace',
       'board.newWorkspace': 'New directory',
@@ -184,7 +186,13 @@ window.__ModuleLoader__.load({
       'board.queueStatus.finished': 'Session finished',
       'board.queueHint': 'The agent picks the next task in sequence.',
       'board.startWorking': 'Start working',
-      'board.startWorkingHint': 'Starts every queued task in order as one turn.',
+      'board.startWorkingHint': 'Add tasks to the turn, then start. One turn runs in one workspace.',
+      'board.turnTasks': 'Tasks in this turn',
+      'board.addToTurn': 'Add to turn',
+      'board.inTurn': 'In turn',
+      'board.turnOneWorkspace': 'One turn runs in one workspace.',
+      'board.turnTasksEmpty': 'Drag a task here or press Add to turn.',
+      'board.queueOutsideHint': 'Tasks outside the turn border do not run in this turn.',
       'board.startedWorking': 'Turn started.',
       'board.turn': 'Turn {number}',
       'board.newTurn': 'New turn',
@@ -202,7 +210,7 @@ window.__ModuleLoader__.load({
       'board.backToReview': 'Back to review',
       'board.movedToReview': 'Moved back to review.',
       'board.turnReview': 'Turn {number} ready on {branch}',
-      'board.turnReviewHint': 'Review, merge, or open a pull request.',
+      'board.turnReviewHint': 'Branch is in the workspace repo, not merged. Review and merge on your side.',
       'board.turnPending': 'Review the previous turn before starting a new one.',
       'board.noQueueTasks': 'No queued tasks.',
       'board.doneHint': 'Approved work. Clear it when you no longer need it.',
@@ -220,6 +228,8 @@ window.__ModuleLoader__.load({
       'board.submittedAt': 'Submitted {time}',
       'board.reviewedAt': 'Reviewed {time}',
       'board.viewDiff': 'View diff',
+      'board.moreActions': 'More actions',
+      'board.moreFiles': '+{count} more files',
       'board.hideDiff': 'Hide diff',
       'board.approve': 'Approve',
       'board.reject': 'Reject',
@@ -368,6 +378,8 @@ window.__ModuleLoader__.load({
       'board.project': 'Linear 项目',
       'board.chooseProject': '选择项目',
       'board.baseBranch': '基线分支',
+      'board.labels': '标签',
+      'board.labelsPlaceholder': 'arcade, gamehub',
       'board.baseBranchHint': '默认使用 origin/HEAD，其次 main。',
       'board.existingWorkspace': '已有工作区',
       'board.newWorkspace': '新目录',
@@ -496,7 +508,13 @@ window.__ModuleLoader__.load({
       'board.queueStatus.finished': '会话已结束',
       'board.queueHint': '智能体会按顺序领取下一个任务。',
       'board.startWorking': '开始工作',
-      'board.startWorkingHint': '按顺序把队列里的任务作为一个回合开始。',
+      'board.startWorkingHint': '将任务添加到回合后开始。一个回合只在一个工作区运行。',
+      'board.turnTasks': '本回合任务',
+      'board.addToTurn': '添加到回合',
+      'board.inTurn': '已在回合',
+      'board.turnOneWorkspace': '一个回合只在一个工作区运行。',
+      'board.turnTasksEmpty': '将任务拖到这里，或点击“添加到回合”。',
+      'board.queueOutsideHint': '回合边框外的任务不会在本回合运行。',
       'board.startedWorking': '回合已开始。',
       'board.turn': '回合 {number}',
       'board.newTurn': '新回合',
@@ -514,7 +532,7 @@ window.__ModuleLoader__.load({
       'board.backToReview': '退回审查',
       'board.movedToReview': '已退回审查。',
       'board.turnReview': '回合 {number} 已就绪：{branch}',
-      'board.turnReviewHint': '审查、合并或创建拉取请求。',
+      'board.turnReviewHint': '分支已在工作区仓库中，尚未合并。请自行审查并合并。',
       'board.turnPending': '开始新回合前，请先审查上一个回合。',
       'board.noQueueTasks': '没有排队任务。',
       'board.doneHint': '已批准的工作。不需要时可清除。',
@@ -532,6 +550,8 @@ window.__ModuleLoader__.load({
       'board.submittedAt': '提交于 {time}',
       'board.reviewedAt': '审查于 {time}',
       'board.viewDiff': '查看差异',
+      'board.moreActions': '更多操作',
+      'board.moreFiles': '+{count} 个文件',
       'board.hideDiff': '隐藏差异',
       'board.approve': '批准',
       'board.reject': '拒绝',
@@ -681,6 +701,10 @@ window.__ModuleLoader__.load({
 .dshl-menu-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dshl-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
 .dshl-menu-item[aria-checked="true"] { background: var(--dsw-alias-bg-layer-2); font-weight: 600; }
+.dshl-menu-item.danger { color: var(--dsw-alias-state-error-primary); }
+.dshl-row-menu { position: relative; display: inline-flex; }
+.dshl-row-menu-pop { right: 0; left: auto; min-width: 180px; }
+.dshl-icon-btn { width: 28px; padding: 0; font-size: 16px; line-height: 1; }
 .dshl-menu-check { width: 14px; flex: none; color: var(--dsw-alias-state-success-primary); }
 .dshl-filter-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dshl-filter-label { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-tertiary); }
@@ -732,6 +756,7 @@ window.__ModuleLoader__.load({
 .dshl-settings-ok { font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-success-primary); }
 .dshl-workspace-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); }
 .dshl-workspace-row .dshl-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshl-workspace-row .dshl-input { flex: 1; min-width: 0; }
 .dshl-cycle-state { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9999px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
 .dshl-cycle-state.active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .dshl-cycle-state.closed { color: var(--dsw-alias-label-tertiary); }
@@ -753,6 +778,12 @@ window.__ModuleLoader__.load({
 .dshl-review-section .dshl-row { border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); }
 .dshl-turn-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
 .dshl-turn-head { display: flex; align-items: center; gap: 8px; }
+.dshl-turn-bundle { display: flex; flex-direction: column; gap: 8px; }
+.dshl-turn-dropzone { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px dashed var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); }
+.dshl-turn-dropzone.over { border-color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-bg-layer-1); }
+.dshl-turn-task-list { display: flex; flex-direction: column; gap: 4px; }
+.dshl-turn-task { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); }
+.dshl-turn-task-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
 .dshl-session-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; flex: none; }
 .dshl-session-dot.pending { background: var(--dsw-alias-state-warn-primary); }
 .dshl-session-dot.running { background: var(--dsw-alias-state-success-primary); }
@@ -813,12 +844,26 @@ window.__ModuleLoader__.load({
 .dshl-inline-control { width: 100%; height: 28px; min-height: 28px; font-size: 13px; line-height: 20px; }
 .dshl-select.dshl-inline-control { font-size: 13px; line-height: 20px; }
 .dshl-diff { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.dshl-diff-stat { margin: 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; overflow-x: auto; }
-.dshl-diff-body { margin: 0; max-height: 420px; overflow: auto; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); }
-.dshl-diff-line { display: block; white-space: pre; }
-.dshl-diff-line.add { color: var(--dsw-alias-state-success-primary); }
-.dshl-diff-line.del { color: var(--dsw-alias-state-error-primary); }
-.dshl-diff-line.hunk { color: var(--dsw-alias-state-business-primary); }
+.dshl-diff-files { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); }
+.dshl-diff-file { display: flex; align-items: center; gap: 8px; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; }
+.dshl-diff-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }
+.dshl-diff-file-bar { flex: none; display: inline-flex; width: 60px; height: 6px; border-radius: 9999px; overflow: hidden; background: var(--dsw-alias-bg-layer-1); }
+.dshl-diff-file-bar .add { background: var(--dsw-alias-state-success-primary); }
+.dshl-diff-file-bar .del { background: var(--dsw-alias-state-error-primary); }
+.dshl-diff-file-count { flex: none; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dshl-diff-summary { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dshl-row-meta .dshl-diff-files { flex-basis: 100%; }
+.dshl-diff-body { margin: 0; max-height: 420px; overflow: auto; padding: 8px 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); }
+.dshl-diff-line { display: flex; gap: 8px; padding: 0 10px; white-space: pre; }
+.dshl-diff-line:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dshl-diff-gutter { flex: none; display: inline-flex; gap: 6px; width: 64px; color: var(--dsw-alias-label-tertiary); user-select: none; }
+.dshl-diff-gutter span { width: 28px; text-align: right; }
+.dshl-diff-code { flex: 1; min-width: 0; white-space: pre; }
+.dshl-diff-modal { width: min(1100px, 100%); max-height: min(88vh, 1000px); }
+.dshl-diff-modal .dshl-diff-body { max-height: none; }
+.dshl-diff-line.add { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
+.dshl-diff-line.del { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.dshl-diff-line.hunk { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-bg-layer-1); }
 .dshl-diff-line.meta { color: var(--dsw-alias-label-tertiary); }
 .dshl-reject { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); }
 .dshl-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); }
@@ -962,7 +1007,7 @@ window.__ModuleLoader__.load({
     const previewBranch = (cycle) => {
       const value = cycle.number === '' ? cycle.name || cycle.id : cycle.number
       const slug = String(value).trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
-      return `cycles/${slug === '' ? 'cycle' : slug}`
+      return `cycles-${slug === '' ? 'cycle' : slug}`
     }
 
     const statusLabel = (task, t) => t(`board.queueStatus.${task.status}`)
@@ -1188,37 +1233,225 @@ window.__ModuleLoader__.load({
       return h('span', { className: `dshl-cycle-state ${state}` }, t(`board.cycleState.${state}`))
     }
 
+    function parseDiffStat(stat) {
+      const files = []
+      let summary = ''
+      for (const line of stat.split('\n')) {
+        if (line.trim() === '') continue
+        const match = line.match(/^\s*(.+?)\s+\|\s+(.+)$/)
+        if (match === null) {
+          summary = line.trim()
+          continue
+        }
+        const rest = match[2].trim()
+        const counted = rest.match(/^(\d+)\s*(.*)$/)
+        const changes = counted === null ? rest : counted[1]
+        const graph = counted === null ? '' : counted[2]
+        files.push({
+          path: match[1].trim(),
+          changes,
+          adds: (graph.match(/\+/g) ?? []).length,
+          dels: (graph.match(/-/g) ?? []).length,
+        })
+      }
+      return { files, summary }
+    }
+
+    function DiffStat({ stat, t, limit = 0 }) {
+      if (stat === '') return null
+      const { files, summary } = parseDiffStat(stat)
+      if (files.length === 0) return summary === '' ? null : h('p', { className: 'dshl-diff-summary' }, summary)
+      const shown = limit > 0 ? files.slice(0, limit) : files
+      const hidden = files.length - shown.length
+      return h('div', { className: 'dshl-diff-files' },
+        shown.map(file => {
+          const total = file.adds + file.dels
+          return h('div', { key: file.path, className: 'dshl-diff-file' },
+            h('span', { className: 'dshl-diff-file-path', title: file.path }, file.path),
+            total === 0 ? null : h('span', { className: 'dshl-diff-file-bar', 'aria-hidden': true },
+              h('span', { className: 'add', style: { width: `${Math.round((file.adds / total) * 100)}%` } }),
+              h('span', { className: 'del', style: { width: `${Math.round((file.dels / total) * 100)}%` } })),
+            h('span', { className: 'dshl-diff-file-count' },
+              total === 0
+                ? file.changes
+                : `${file.adds === 0 ? '' : `+${file.adds}`}${file.adds > 0 && file.dels > 0 ? ' ' : ''}${file.dels === 0 ? '' : `−${file.dels}`}`))
+        }),
+        hidden > 0 ? h('p', { className: 'dshl-diff-summary' }, t('board.moreFiles').replace('{count}', String(hidden))) : null,
+        summary === '' ? null : h('p', { className: 'dshl-diff-summary' }, summary))
+    }
+
     function DiffViewer({ diff, t }) {
       if (diff === null) return null
       if (diff.loading) return h('p', { className: 'dshl-note' }, t('board.diffLoading'))
       if (diff.error) return h('p', { className: 'dshl-error' }, diff.error)
       if (diff.diff === '') return h('p', { className: 'dshl-note' }, t('board.noDiff'))
       const lines = diff.diff.split('\n')
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+      let oldLine = 0
+      let newLine = 0
+      const rows = lines.map((line, index) => {
+        const cls = diffLineClass(line)
+        let oldNo = ''
+        let newNo = ''
+        if (cls === 'hunk') {
+          const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+          if (match !== null) {
+            oldLine = Number(match[1])
+            newLine = Number(match[2])
+          }
+        } else if (cls === 'add') {
+          newNo = String(newLine)
+          newLine += 1
+        } else if (cls === 'del') {
+          oldNo = String(oldLine)
+          oldLine += 1
+        } else if (cls !== 'meta') {
+          oldNo = String(oldLine)
+          newNo = String(newLine)
+          oldLine += 1
+          newLine += 1
+        }
+        return { line, cls, oldNo, newNo, index }
+      })
       return h('div', { className: 'dshl-diff' },
-        diff.stat === '' ? null : h('pre', { className: 'dshl-diff-stat' }, diff.stat),
-        h('pre', { className: 'dshl-diff-body' }, lines.map((line, index) => h('span', {
-          key: index,
-          className: `dshl-diff-line ${diffLineClass(line)}`,
-        }, `${line}\n`))),
+        diff.stat === '' ? null : h(DiffStat, { stat: diff.stat, t }),
+        h('div', { className: 'dshl-diff-body' },
+          rows.map(row => h('div', { key: row.index, className: `dshl-diff-line ${row.cls}` },
+            h('span', { className: 'dshl-diff-gutter', 'aria-hidden': true },
+              h('span', null, row.oldNo),
+              h('span', null, row.newNo)),
+            h('span', { className: 'dshl-diff-code' }, row.line)))),
         diff.truncated ? h('p', { className: 'dshl-note' }, t('board.diffTruncated')) : null)
     }
 
     const diffLineClass = (line) => {
-      if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git') || line.startsWith('index ')) return 'meta'
+      if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('\\')) return 'meta'
+      if (/^(new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|Binary files)/.test(line)) return 'meta'
       if (line.startsWith('@@')) return 'hunk'
       if (line.startsWith('+')) return 'add'
       if (line.startsWith('-')) return 'del'
       return ''
     }
 
-    function ReviewRow({ task, selected, t, sessionStatus, onSelect, onApprove, onReject, onMarkReviewed, onOpenSession, onArchive, showCycle = true }) {
-      const pending = task.status === 'pending_approval'
-      const reviewed = task.reviewed_at !== ''
+    function DiffModal({ task, diff, t, onClose }) {
+      return h('div', {
+        className: 'dshl-modal-backdrop',
+        role: 'presentation',
+        onClick: onClose,
+      },
+      h('div', {
+        className: 'dshl-modal dshl-diff-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('board.viewDiff'),
+        tabIndex: -1,
+        autoFocus: true,
+        onKeyDown: event => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onClose()
+            return
+          }
+          trapFocus(event, event.currentTarget)
+        },
+        onClick: event => event.stopPropagation(),
+      },
+      h('div', { className: 'dshl-modal-head' },
+        h('div', { className: 'dshl-modal-heading' },
+          h('h2', { className: 'dshl-modal-title' }, `${task.identifier || task.id.slice(0, 8)} · ${task.title}`),
+          h('span', { className: 'dshl-meta' }, task.commit_hash === '' ? '' : `${t('board.commit')}: ${shortSha(task.commit_hash)}`)),
+        h('button', { type: 'button', className: 'dshl-btn', onClick: onClose }, t('board.close'))),
+      h('div', { className: 'dshl-modal-body' },
+        h(DiffViewer, { diff, t }))))
+    }
+
+    function RowMenu({ t, label, actions }) {
+      const [open, setOpen] = React.useState(false)
+      const [pos, setPos] = React.useState(null)
+      const root = React.useRef(null)
+      const trigger = React.useRef(null)
+      React.useEffect(() => {
+        if (!open) return
+        const onPointer = (event) => {
+          if (root.current !== null && !root.current.contains(event.target)) setOpen(false)
+        }
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          setOpen(false)
+          trigger.current?.focus()
+        }
+        const onScroll = () => setOpen(false)
+        document.addEventListener('mousedown', onPointer)
+        document.addEventListener('keydown', onKey)
+        window.addEventListener('scroll', onScroll, true)
+        window.addEventListener('resize', onScroll)
+        return () => {
+          document.removeEventListener('mousedown', onPointer)
+          document.removeEventListener('keydown', onKey)
+          window.removeEventListener('scroll', onScroll, true)
+          window.removeEventListener('resize', onScroll)
+        }
+      }, [open])
+      const toggle = (event) => {
+        event.stopPropagation()
+        if (open) {
+          setOpen(false)
+          return
+        }
+        const rect = trigger.current?.getBoundingClientRect()
+        if (rect === undefined) return
+        const width = 220
+        const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+        const top = rect.bottom + 4 + 240 > window.innerHeight ? Math.max(8, rect.top - 244) : rect.bottom + 4
+        setPos({ top, left })
+        setOpen(true)
+      }
+      return h('div', { className: 'dshl-row-menu', ref: root },
+        h('button', {
+          type: 'button',
+          ref: trigger,
+          className: 'dshl-btn dshl-icon-btn',
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-label': label,
+          title: label,
+          onClick: toggle,
+        }, '⋯'),
+        open && pos !== null ? h('div', {
+          className: 'dshl-menu dshl-row-menu-pop',
+          role: 'menu',
+          'aria-label': label,
+          style: { position: 'fixed', top: `${pos.top}px`, left: `${pos.left}px`, width: '220px' },
+        },
+        actions.map(action => h('button', {
+          key: action.id,
+          type: 'button',
+          role: 'menuitem',
+          className: `dshl-menu-item${action.danger ? ' danger' : ''}`,
+          onClick: (event) => { event.stopPropagation(); setOpen(false); action.onSelect() },
+        }, action.label))) : null)
+    }
+
+    function TaskRow({
+      task, t, sessionStatus, selected = false, showCycle = true,
+      badge, badgeClass = 'idle', showSequence = false,
+      draggable = false, workspaces = null, onAssign = null,
+      showCommit = true, showDiff = true, showSubmitted = false, showReviewed = false, showArchived = false,
+      actions = null, onSelect,
+    }) {
+      const options = workspaces === null ? [] : workspaces.filter(workspace => workspace.projectId === task.project_id)
+      const assignable = onAssign !== null && options.length > 0 && task.status !== 'unassigned'
       return h('div', {
         className: `dshl-row${selected ? ' selected' : ''}`,
         role: 'button',
         tabIndex: 0,
+        draggable,
         'aria-label': `${t('board.task')}: ${task.title}`,
+        onDragStart: event => {
+          if (!draggable) return
+          event.dataTransfer.setData('text/plain', task.id)
+          event.dataTransfer.effectAllowed = 'move'
+        },
         onClick: onSelect,
         onKeyDown: (event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -1228,58 +1461,79 @@ window.__ModuleLoader__.load({
         },
       },
       h('div', { className: 'dshl-row-top' },
+        showSequence ? h('span', { className: 'dshl-card-id' }, String(task.sequence || '')) : null,
         h(SourceMark, { task, t }),
         h('span', { className: 'dshl-card-id' }, task.identifier || t('board.localTask')),
         h('span', { className: 'dshl-row-title' }, task.title),
         h(SessionDot, { status: sessionStatus, t }),
-        h('span', { className: 'dshl-badge review' },
-          pending ? t('board.queueStatus.pending_approval') : t('board.queueStatus.in_review'))),
+        h('span', { className: `dshl-badge ${badgeClass}` }, badge)),
       h('div', { className: 'dshl-row-meta' },
         showCycle ? h(CycleChip, { task, t }) : null,
-        pending ? null : h('span', null, `${t('board.commit')}: ${task.commit_hash === '' ? t('board.noCommit') : shortSha(task.commit_hash)}`),
-        pending ? null : (task.diff_stat === '' ? null : h('span', null, task.diff_stat)),
-        pending ? null : (task.submitted_at === '' ? null : h('span', null, t('board.submittedAt').replace('{time}', formatDate(task.submitted_at)))),
-        reviewed ? h('span', { className: 'dshl-ok' }, t('board.reviewed')) : null),
-      h('div', { className: 'dshl-row-actions' },
-        pending
-          ? h('button', {
+        assignable
+          ? h('select', {
+            className: 'dshl-select',
+            'aria-label': t('board.workspace'),
+            value: task.workspace_id || '',
+            disabled: task.turn_id !== '',
+            onClick: event => event.stopPropagation(),
+            onChange: event => onAssign(event.target.value),
+          },
+          h('option', { value: '' }, t('board.queueStatus.unassigned')),
+          options.map(workspace => h('option', { key: workspace.id, value: workspace.id }, workspace.name)))
+          : (task.workspaceName ? h('span', null, task.workspaceName) : null),
+        showCommit ? h('span', null, `${t('board.commit')}: ${task.commit_hash === '' ? t('board.noCommit') : shortSha(task.commit_hash)}`) : null,
+        showDiff && task.diff_stat !== '' ? h(DiffStat, { stat: task.diff_stat, t, limit: 6 }) : null,
+        showSubmitted && task.submitted_at !== '' ? h('span', null, t('board.submittedAt').replace('{time}', formatDate(task.submitted_at))) : null,
+        showReviewed && task.reviewed_at !== '' ? h('span', { className: 'dshl-ok' }, t('board.reviewedAt').replace('{time}', formatDate(task.reviewed_at))) : null,
+        showArchived && task.archived_at !== '' ? h('span', null, t('board.archivedAt').replace('{time}', formatDate(task.archived_at))) : null,
+        task.last_error ? h('span', { className: 'dshl-error' }, task.last_error) : null),
+      h('div', { className: 'dshl-row-actions' }, actions))
+    }
+
+    function ReviewRow({ task, selected, t, sessionStatus, onSelect, onApprove, onReject, onMarkReviewed, onOpenSession, onArchive, onViewDiff, showCycle = true }) {
+      const pending = task.status === 'pending_approval'
+      const reviewed = task.reviewed_at !== ''
+      return h(TaskRow, {
+        task, t, sessionStatus, selected, showCycle,
+        badge: pending ? t('board.queueStatus.pending_approval') : t('board.queueStatus.in_review'),
+        badgeClass: 'review',
+        showCommit: !pending,
+        showDiff: !pending,
+        showSubmitted: !pending,
+        showReviewed: !pending,
+        onSelect,
+        actions: [
+          h('button', {
+            key: 'approve',
             type: 'button',
             className: 'dshl-btn primary',
             onClick: (event) => { event.stopPropagation(); onApprove() },
-          }, t('board.approveToWork'))
-          : h('button', {
+          }, pending ? t('board.approveToWork') : t('board.approve')),
+          pending ? null : h('button', {
+            key: 'diff',
             type: 'button',
             className: 'dshl-btn',
-            onClick: (event) => { event.stopPropagation(); onSelect() },
+            onClick: (event) => { event.stopPropagation(); onViewDiff() },
           }, t('board.viewDiff')),
-        h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onArchive() },
-        }, t('board.archive')),
-        pending ? null : h('button', {
-          type: 'button',
-          className: 'dshl-btn primary',
-          onClick: (event) => { event.stopPropagation(); onApprove() },
-        }, t('board.approve')),
-        pending ? null : h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onReject() },
-        }, t('board.reject')),
-        pending ? null : h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onMarkReviewed(!reviewed) },
-        }, reviewed ? t('board.unmarkReviewed') : t('board.markReviewed')),
-        task.session_id ? h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onOpenSession() },
-        }, t('board.openSession')) : null))
+          h(RowMenu, {
+            key: 'menu',
+            t,
+            label: t('board.moreActions'),
+            actions: [
+              ...(pending ? [] : [
+                { id: 'reject', label: t('board.reject'), onSelect: onReject },
+                { id: 'reviewed', label: reviewed ? t('board.unmarkReviewed') : t('board.markReviewed'), onSelect: () => onMarkReviewed(!reviewed) },
+              ]),
+              ...(task.session_id ? [{ id: 'session', label: t('board.openSession'), onSelect: onOpenSession }] : []),
+              { id: 'archive', label: t('board.archive'), onSelect: onArchive, danger: true },
+            ],
+          }),
+        ],
+      })
     }
 
-    function QueueRow({ task, t, sessionStatus, onSelect, onStart, onMarkDone, onAssign, onOpenSession, onBackToReview, onArchive, workspaces, canStart, showCycle = true }) {
+    function QueueRow({ task, t, sessionStatus, onSelect, onStart, onMarkDone, onAssign, onAddToTurn, inTurn, canAddToTurn, onOpenSession, onBackToReview, onArchive, workspaces, canStart, showCycle = true }) {
+      const draggable = task.status === 'todo' && task.turn_id === '' && canAddToTurn && !inTurn
       const options = workspaces.filter(workspace => workspace.projectId === task.project_id)
       const [choice, setChoice] = React.useState('')
       const running = sessionStatus === undefined ? task.session_id !== null : sessionStatus.running !== false
@@ -1292,35 +1546,12 @@ window.__ModuleLoader__.load({
               : task.status === 'in_review' ? 'review'
                 : task.status === 'done' ? 'done' : 'idle'
       const label = needsApproval ? t('board.needsApproval') : finished ? t('board.queueStatus.finished') : statusLabel(task, t)
-      return h('div', {
-        className: 'dshl-row',
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': `${t('board.task')}: ${task.title}`,
-        onClick: onSelect,
-        onKeyDown: (event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            onSelect()
-          }
-        },
-      },
-      h('div', { className: 'dshl-row-top' },
-        h('span', { className: 'dshl-card-id' }, String(task.sequence || '')),
-        h(SourceMark, { task, t }),
-        h('span', { className: 'dshl-card-id' }, task.identifier || t('board.localTask')),
-        h('span', { className: 'dshl-row-title' }, task.title),
-        h(SessionDot, { status: sessionStatus, t }),
-        h('span', { className: `dshl-badge ${badgeClass}` }, label)),
-      h('div', { className: 'dshl-row-meta' },
-        showCycle ? h(CycleChip, { task, t }) : null,
-        task.workspaceName ? h('span', null, task.workspaceName) : null,
-        task.last_error ? h('span', { className: 'dshl-error' }, task.last_error) : null),
-      task.status === 'unassigned'
-        ? h('div', { className: 'dshl-row-actions' },
+      const actions = task.status === 'unassigned'
+        ? [
           options.length === 0
-            ? h('span', { className: 'dshl-note' }, t('board.noProject'))
+            ? h('span', { key: 'note', className: 'dshl-note' }, t('board.noProject'))
             : h('select', {
+              key: 'workspace',
               className: 'dshl-select',
               'aria-label': t('board.choose'),
               value: choice,
@@ -1330,21 +1561,35 @@ window.__ModuleLoader__.load({
             h('option', { value: '' }, t('board.choose')),
             options.map(workspace => h('option', { key: workspace.id, value: workspace.id }, workspace.name))),
           h('button', {
+            key: 'assign',
             type: 'button',
             className: 'dshl-btn primary',
             disabled: choice === '',
             onClick: (event) => { event.stopPropagation(); onAssign(choice) },
-          }, t('board.assign')))
-        : h('div', { className: 'dshl-row-actions' },
+          }, t('board.assign')),
+        ]
+        : [
           task.status === 'blocked' && canStart && task.cycle_id !== ''
             ? h('button', {
+              key: 'start',
               type: 'button',
               className: 'dshl-btn primary',
               onClick: (event) => { event.stopPropagation(); onStart() },
             }, t('board.start'))
             : null,
+          task.status === 'todo' && task.turn_id === ''
+            ? h('button', {
+              key: 'turn',
+              type: 'button',
+              className: inTurn ? 'dshl-btn' : 'dshl-btn primary',
+              disabled: inTurn || !canAddToTurn,
+              title: !canAddToTurn && !inTurn ? t('board.turnOneWorkspace') : undefined,
+              onClick: (event) => { event.stopPropagation(); onAddToTurn() },
+            }, inTurn ? t('board.inTurn') : t('board.addToTurn'))
+            : null,
           (task.status === 'todo' && task.turn_id === '') || task.status === 'blocked'
             ? h('button', {
+              key: 'review',
               type: 'button',
               className: 'dshl-btn',
               onClick: (event) => { event.stopPropagation(); onBackToReview() },
@@ -1352,6 +1597,7 @@ window.__ModuleLoader__.load({
             : null,
           task.status === 'blocked'
             ? h('button', {
+              key: 'archive',
               type: 'button',
               className: 'dshl-btn',
               onClick: (event) => { event.stopPropagation(); onArchive() },
@@ -1359,95 +1605,81 @@ window.__ModuleLoader__.load({
             : null,
           finished && !needsApproval
             ? h('button', {
+              key: 'done',
               type: 'button',
               className: 'dshl-btn primary',
               onClick: (event) => { event.stopPropagation(); onMarkDone() },
             }, t('board.markDone'))
             : null,
           task.session_id ? h('button', {
+            key: 'session',
             type: 'button',
             className: 'dshl-btn',
             onClick: (event) => { event.stopPropagation(); onOpenSession() },
-          }, t('board.openSession')) : null))
+          }, t('board.openSession')) : null,
+        ]
+      return h(TaskRow, {
+        task, t, sessionStatus, showCycle, draggable,
+        badge: label, badgeClass, showSequence: true,
+        workspaces, onAssign,
+        showCommit: false, showDiff: false,
+        onSelect,
+        actions,
+      })
     }
 
-    function DoneRow({ task, t, onSelect, onOpenSession, onClose, showCycle = true }) {
-      return h('div', {
-        className: 'dshl-row',
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': `${t('board.task')}: ${task.title}`,
-        onClick: onSelect,
-        onKeyDown: (event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            onSelect()
-          }
-        },
-      },
-      h('div', { className: 'dshl-row-top' },
-        h(SourceMark, { task, t }),
-        h('span', { className: 'dshl-card-id' }, task.identifier || t('board.localTask')),
-        h('span', { className: 'dshl-row-title' }, task.title),
-        h('span', { className: 'dshl-badge done' }, t('board.queueStatus.done'))),
-      h('div', { className: 'dshl-row-meta' },
-        showCycle ? h(CycleChip, { task, t }) : null,
-        h('span', null, `${t('board.commit')}: ${task.commit_hash === '' ? t('board.noCommit') : shortSha(task.commit_hash)}`),
-        task.diff_stat === '' ? null : h('span', null, task.diff_stat),
-        task.reviewed_at === '' ? null : h('span', null, t('board.reviewedAt').replace('{time}', formatDate(task.reviewed_at)))),
-      h('div', { className: 'dshl-row-actions' },
-        h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onSelect() },
-        }, t('board.viewDiff')),
-        task.session_id ? h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onOpenSession() },
-        }, t('board.openSession')) : null,
-        h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onClose() },
-        }, t('board.close'))))
-    }
-
-    function ArchiveRow({ task, t, onSelect, onOpenSession, onCancel, showCycle = true }) {
-      return h('div', {
-        className: 'dshl-row',
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': `${t('board.task')}: ${task.title}`,
-        onClick: onSelect,
-        onKeyDown: (event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            onSelect()
-          }
-        },
-      },
-      h('div', { className: 'dshl-row-top' },
-        h(SourceMark, { task, t }),
-        h('span', { className: 'dshl-card-id' }, task.identifier || t('board.localTask')),
-        h('span', { className: 'dshl-row-title' }, task.title),
-        h('span', { className: 'dshl-badge idle' }, statusLabel(task, t))),
-      h('div', { className: 'dshl-row-meta' },
-        showCycle ? h(CycleChip, { task, t }) : null,
-        h('span', null, t('board.archivedAt').replace('{time}', formatDate(task.archived_at)))),
-      h('div', { className: 'dshl-row-actions' },
-        task.source === 'linear' && task.status !== 'canceled'
-          ? h('button', {
+    function DoneRow({ task, t, sessionStatus, onSelect, onOpenSession, onClose, onViewDiff, showCycle = true }) {
+      return h(TaskRow, {
+        task, t, sessionStatus, showCycle,
+        badge: t('board.queueStatus.done'), badgeClass: 'done',
+        showReviewed: true,
+        onSelect,
+        actions: [
+          h('button', {
+            key: 'diff',
             type: 'button',
-            className: 'dshl-btn danger',
-            onClick: (event) => { event.stopPropagation(); onCancel() },
-          }, t('board.cancelInLinear'))
-          : null,
-        task.session_id ? h('button', {
-          type: 'button',
-          className: 'dshl-btn',
-          onClick: (event) => { event.stopPropagation(); onOpenSession() },
-        }, t('board.openSession')) : null))
+            className: 'dshl-btn',
+            onClick: (event) => { event.stopPropagation(); onViewDiff() },
+          }, t('board.viewDiff')),
+          task.session_id ? h('button', {
+            key: 'session',
+            type: 'button',
+            className: 'dshl-btn',
+            onClick: (event) => { event.stopPropagation(); onOpenSession() },
+          }, t('board.openSession')) : null,
+          h('button', {
+            key: 'close',
+            type: 'button',
+            className: 'dshl-btn',
+            onClick: (event) => { event.stopPropagation(); onClose() },
+          }, t('board.close')),
+        ],
+      })
+    }
+
+    function ArchiveRow({ task, t, sessionStatus, onSelect, onOpenSession, onCancel, showCycle = true }) {
+      return h(TaskRow, {
+        task, t, sessionStatus, showCycle,
+        badge: statusLabel(task, t), badgeClass: 'idle',
+        showCommit: false, showDiff: false, showArchived: true,
+        onSelect,
+        actions: [
+          task.source === 'linear' && task.status !== 'canceled'
+            ? h('button', {
+              key: 'cancel',
+              type: 'button',
+              className: 'dshl-btn danger',
+              onClick: (event) => { event.stopPropagation(); onCancel() },
+            }, t('board.cancelInLinear'))
+            : null,
+          task.session_id ? h('button', {
+            key: 'session',
+            type: 'button',
+            className: 'dshl-btn',
+            onClick: (event) => { event.stopPropagation(); onOpenSession() },
+          }, t('board.openSession')) : null,
+        ],
+      })
     }
 
     function InlineDetail({ t, label, value, display, type, options, onSave, disabled }) {
@@ -1527,9 +1759,9 @@ window.__ModuleLoader__.load({
     }
 
     function ReviewDetail({
-      task, cycle, cycles, milestones, diff, t, busy, rejecting, rejectReason, sessionStatus, showCycle = true,
+      task, cycle, cycles, milestones, workspaces, diff, t, busy, rejecting, rejectReason, sessionStatus, showCycle = true,
       onRejectReason, onStartReject, onCancelReject, onReject, onApprove,
-      onMarkReviewed, onOpenSession, onClose, onArchive, onBackToReview, onCancelInLinear, onUpdateFields,
+      onMarkReviewed, onOpenSession, onClose, onArchive, onBackToReview, onCancelInLinear, onUpdateFields, onAssign, onViewDiff,
     }) {
       const comments = Array.isArray(task.comments) ? task.comments : []
       const pending = task.status === 'pending_approval'
@@ -1568,7 +1800,19 @@ window.__ModuleLoader__.load({
             h('h3', { className: 'dshl-section-title' }, t('board.details')),
             h('div', { className: 'dshl-details' },
               detail(t('board.status'), badgeLabel),
-              detail(t('board.workspace'), task.workspaceName || t('board.queueStatus.unassigned')),
+              h(InlineDetail, {
+                t,
+                label: t('board.workspace'),
+                value: task.workspace_id || '',
+                display: task.workspaceName || t('board.queueStatus.unassigned'),
+                type: 'select',
+                options: workspaces
+                  .filter(workspace => workspace.projectId === task.project_id)
+                  .map(workspace => ({ value: workspace.id, label: workspace.name })),
+                disabled: busy || task.turn_id !== '',
+                onSave: value => onAssign(value),
+              }),
+              Array.isArray(task.labels) && task.labels.length > 0 ? detail(t('board.labels'), task.labels.join(', ')) : null,
               h(InlineDetail, {
                 t,
                 label: t('board.cycle'),
@@ -1623,7 +1867,10 @@ window.__ModuleLoader__.load({
                   [comment.author || 'Linear', comment.createdAt ? new Date(comment.createdAt).toLocaleString() : ''].filter(Boolean).join(' · ')),
                 h(ClampedProse, { text: comment.body, t })))),
           pending ? null : h('section', { className: 'dshl-section' },
-            h('h3', { className: 'dshl-section-title' }, t('board.diff')),
+            h('div', { className: 'dshl-turn-head' },
+              h('h3', { className: 'dshl-section-title' }, t('board.diff')),
+              h('span', { className: 'dshl-spacer' }),
+              h('button', { type: 'button', className: 'dshl-btn', onClick: onViewDiff }, t('board.viewDiff'))),
             h(DiffViewer, { diff, t })),
           archived
             ? h('div', { className: 'dshl-row-actions' },
@@ -2067,6 +2314,9 @@ window.__ModuleLoader__.load({
       const [path, setPath] = React.useState('')
       const [projectId, setProjectId] = React.useState('')
       const [baseBranch, setBaseBranch] = React.useState('')
+      const [labels, setLabels] = React.useState('')
+      const [editingWorkspace, setEditingWorkspace] = React.useState('')
+      const [workspaceLabels, setWorkspaceLabels] = React.useState('')
       const [workspaceId, setWorkspaceId] = React.useState('')
       const projects = projectsFor(connectionId)
       const existing = (dshWorkspaces.items ?? []).filter(workspace =>
@@ -2084,12 +2334,14 @@ window.__ModuleLoader__.load({
             path: chosenPath,
             projectId,
             baseBranch: baseBranch.trim(),
+            labels: labels.split(',').map(label => label.trim()).filter(label => label !== ''),
           },
         })
         if (!ok) return
         setPath('')
         setProjectId('')
         setBaseBranch('')
+        setLabels('')
         setWorkspaceId('')
         setAdding(false)
       }
@@ -2136,13 +2388,49 @@ window.__ModuleLoader__.load({
             board.workspaces.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noWorkspaces')) : null,
             board.workspaces.map(workspace => h('div', { key: workspace.id, className: 'dshl-workspace-row' },
               h('span', { className: 'dshl-workspace-name' }, workspace.name),
-              h('span', { className: 'dshl-meta' }, `${workspace.path} · ${workspace.projectId}${workspace.baseBranch === '' ? '' : ` · ${workspace.baseBranch}`}`),
-              h('button', {
-                type: 'button',
-                className: 'dshl-btn',
-                disabled: busy,
-                onClick: () => onRemoveWorkspace({ boardId: board.id, id: workspace.id }),
-              }, t('board.remove'))))),
+              editingWorkspace === workspace.id
+                ? h('input', {
+                  className: 'dshl-input',
+                  value: workspaceLabels,
+                  placeholder: t('board.labelsPlaceholder'),
+                  onChange: event => setWorkspaceLabels(event.target.value),
+                })
+                : h('span', { className: 'dshl-meta' }, `${workspace.path} · ${workspace.projectId}${workspace.baseBranch === '' ? '' : ` · ${workspace.baseBranch}`}${Array.isArray(workspace.labels) && workspace.labels.length > 0 ? ` · ${workspace.labels.join(', ')}` : ''}`),
+              editingWorkspace === workspace.id
+                ? h('button', {
+                  type: 'button',
+                  className: 'dshl-btn primary',
+                  disabled: busy,
+                  onClick: () => {
+                    const nextLabels = workspaceLabels.split(',').map(label => label.trim()).filter(label => label !== '')
+                    void onSave({
+                      id: board.id,
+                      name,
+                      connectionId,
+                      workspaces: board.workspaces.map(candidate => candidate.id === workspace.id
+                        ? { ...candidate, labels: nextLabels }
+                        : candidate),
+                    })
+                    setEditingWorkspace('')
+                  },
+                }, t('board.save'))
+                : h('button', {
+                  type: 'button',
+                  className: 'dshl-btn',
+                  disabled: busy,
+                  onClick: () => {
+                    setEditingWorkspace(workspace.id)
+                    setWorkspaceLabels(Array.isArray(workspace.labels) ? workspace.labels.join(', ') : '')
+                  },
+                }, t('board.edit')),
+              editingWorkspace === workspace.id
+                ? h('button', { type: 'button', className: 'dshl-btn', onClick: () => setEditingWorkspace('') }, t('board.cancel'))
+                : h('button', {
+                  type: 'button',
+                  className: 'dshl-btn',
+                  disabled: busy,
+                  onClick: () => onRemoveWorkspace({ boardId: board.id, id: workspace.id }),
+                }, t('board.remove'))))),
           adding
             ? h('div', { className: 'dshl-settings-card' },
               h('div', { className: 'dshl-modes', role: 'group', 'aria-label': t('board.addWorkspace') },
@@ -2189,7 +2477,15 @@ window.__ModuleLoader__.load({
                     projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))),
                 h('label', { className: 'dshl-field' },
                   h('span', { className: 'dshl-label' }, t('board.baseBranch')),
-                  h('input', { className: 'dshl-input', value: baseBranch, placeholder: 'main', onChange: event => setBaseBranch(event.target.value) }))),
+                  h('input', { className: 'dshl-input', value: baseBranch, placeholder: 'main', onChange: event => setBaseBranch(event.target.value) })),
+                h('label', { className: 'dshl-field' },
+                  h('span', { className: 'dshl-label' }, t('board.labels')),
+                  h('input', {
+                    className: 'dshl-input',
+                    value: labels,
+                    placeholder: t('board.labelsPlaceholder'),
+                    onChange: event => setLabels(event.target.value),
+                  }))),
               projects.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noProjects')) : null,
               h('div', { className: 'dshl-settings-actions' },
                 h('button', {
@@ -2577,6 +2873,7 @@ window.__ModuleLoader__.load({
       const [cycleId, setCycleId] = React.useState('all')
       const [cycleTouched, setCycleTouched] = React.useState(false)
       const [selectedId, setSelectedId] = React.useState(null)
+      const [diffModalTaskId, setDiffModalTaskId] = React.useState(null)
       const [sessionView, setSessionView] = React.useState(null)
       const [autoSelected, setAutoSelected] = React.useState(false)
       const [diff, setDiff] = React.useState(null)
@@ -2588,6 +2885,8 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState('')
       const [turnNote, setTurnNote] = React.useState('')
       const [turnNoteTouched, setTurnNoteTouched] = React.useState(false)
+      const [turnTaskIds, setTurnTaskIds] = React.useState([])
+      const [dragOverTurn, setDragOverTurn] = React.useState(false)
       const useStatus = useSessionStatus ?? (() => null)
       const statuses = useStatus(state => state)
 
@@ -2613,6 +2912,9 @@ window.__ModuleLoader__.load({
       const workingCycle = selectedCycle ?? activeCycle
       const cycleTurns = workingCycle === null ? boardTurns : boardTurns.filter(turn => turn.cycleId === workingCycle.id)
       const latestTurn = cycleTurns[0] ?? null
+      React.useEffect(() => {
+        setTurnTaskIds([])
+      }, [workingCycle?.id])
       const turnActive = latestTurn !== null && (latestTurn.state === 'working' || latestTurn.state === 'blocked' || latestTurn.state === 'paused')
       const turnPaused = latestTurn !== null && latestTurn.state === 'paused'
       const { current: currentCycle, next: nextCycle } = cycleWindow(boardCycles)
@@ -2627,11 +2929,17 @@ window.__ModuleLoader__.load({
         .sort((left, right) => (left.sequence || 0) - (right.sequence || 0))
       const workingTasks = workingCycle === null ? filtered : filtered.filter(task => task.cycle_id === workingCycle.id)
       const todoTasks = workingTasks.filter(task => task.status === 'todo')
+      const turnTasks = turnTaskIds
+        .map(id => todoTasks.find(task => task.id === id))
+        .filter(task => task !== undefined)
+      const bundleWorkspaceId = turnTasks[0]?.workspace_id ?? ''
       const turnPending = workingTasks.some(task => task.status === 'doing' || task.status === 'in_review' || task.status === 'blocked')
       // A blocked turn with queued tasks resumes from Start working once the blocker is cleared.
       const canResumeBlocked = latestTurn !== null && latestTurn.state === 'blocked' && todoTasks.length > 0 && !turnPending
       const doneTasks = filtered.filter(task => task.status === 'done')
       const selected = selectedId === null ? null : (boardTasks.find(task => task.id === selectedId) ?? null)
+      const diffModalTask = diffModalTaskId === null ? null : (boardTasks.find(task => task.id === diffModalTaskId) ?? null)
+      const diffModalDiff = diffModalTask === null ? null : (diff !== null && diff.taskId === diffModalTask.id ? diff : { loading: true, diff: '', stat: '', truncated: false, error: '' })
       const transcriptTask = sessionView === null ? null : (boardTasks.find(task => task.id === sessionView) ?? null)
       const milestones = []
       const milestoneIds = new Set()
@@ -2886,15 +3194,37 @@ window.__ModuleLoader__.load({
         if (payload?.ok === true) setNotice(t('board.startedNotice'))
       }
 
+      const addTurnTask = (id) => {
+        if (id === '') return
+        setTurnTaskIds(ids => ids.includes(id) ? ids : [...ids, id])
+      }
+
+      const removeTurnTask = (id) => {
+        setTurnTaskIds(ids => ids.filter(candidate => candidate !== id))
+      }
+
+      const turnTaskList = turnTasks.length === 0
+        ? h('p', { className: 'dshl-note' }, t('board.turnTasksEmpty'))
+        : turnTasks.map(task => h('div', { key: task.id, className: 'dshl-turn-task' },
+          h('span', { className: 'dshl-turn-task-name' }, `${task.identifier || task.id.slice(0, 8)} · ${task.title}`),
+          h('span', { className: 'dshl-meta' }, task.workspaceName || ''),
+          h('button', {
+            type: 'button',
+            className: 'dshl-btn',
+            onClick: () => removeTurnTask(task.id),
+          }, t('board.remove'))))
+
       const startWorking = async () => {
         const payload = await act({
           op: 'startWorking',
           cycleId: workingCycle?.id ?? '',
           note: turnNote.trim(),
+          taskIds: turnTasks.map(task => task.id),
         })
         if (payload?.ok === true) {
           setNotice(t('board.startedWorking'))
           setTurnNoteTouched(false)
+          setTurnTaskIds([])
         }
       }
 
@@ -2938,6 +3268,11 @@ window.__ModuleLoader__.load({
         setSessionView(null)
         setRejecting(null)
         setRejectReason('')
+      }
+
+      const openDiff = (id) => {
+        setSelectedId(id)
+        setDiffModalTaskId(id)
       }
 
       const tabButton = (key, label, count) => h('button', {
@@ -3090,6 +3425,7 @@ window.__ModuleLoader__.load({
                             onMarkReviewed: reviewed => { void markReviewed(task.id, reviewed) },
                             onOpenSession: () => { selectTask(task.id); setSessionView(task.id) },
                             onArchive: () => askArchive(task),
+                            onViewDiff: () => openDiff(task.id),
                             showCycle: cycleId === 'all',
                           }))),
                       h('section', { className: 'dshl-review-section' },
@@ -3108,6 +3444,7 @@ window.__ModuleLoader__.load({
                             onMarkReviewed: reviewed => { void markReviewed(task.id, reviewed) },
                             onOpenSession: () => { selectTask(task.id); setSessionView(task.id) },
                             onArchive: () => askArchive(task),
+                            onViewDiff: () => openDiff(task.id),
                             showCycle: cycleId === 'all',
                           }))))
                     : tab === 'queue'
@@ -3126,6 +3463,19 @@ window.__ModuleLoader__.load({
                             : null,
                           h('p', { className: 'dshl-hint' }, turnActive ? t('board.turnNoteHint') : t('board.startWorkingHint')),
                           turnPaused ? h('p', { className: 'dshl-note' }, t('board.turnPaused')) : null,
+                          !turnActive ? h('div', { className: 'dshl-turn-bundle' },
+                            h('span', { className: 'dshl-label' }, t('board.turnTasks')),
+                            h('div', {
+                              className: `dshl-turn-dropzone${dragOverTurn ? ' over' : ''}`,
+                              onDragOver: event => { event.preventDefault(); setDragOverTurn(true) },
+                              onDragLeave: () => setDragOverTurn(false),
+                              onDrop: event => {
+                                event.preventDefault()
+                                setDragOverTurn(false)
+                                const id = event.dataTransfer.getData('text/plain')
+                                if (id !== '') addTurnTask(id)
+                              },
+                            }, turnTaskList)) : null,
                           h('textarea', {
                             className: 'dshl-textarea',
                             value: turnNote,
@@ -3154,10 +3504,13 @@ window.__ModuleLoader__.load({
                             h('button', {
                               type: 'button',
                               className: 'dshl-btn primary',
-                              disabled: busy || todoTasks.length === 0 || turnPending || (turnActive && !canResumeBlocked) || workingCycle === null,
+                              disabled: busy || (turnTasks.length === 0 && !canResumeBlocked) || turnPending || (turnActive && !canResumeBlocked) || workingCycle === null,
                               onClick: () => { void startWorking() },
                             }, t('board.startWorking')))),
                         turnPending ? h('p', { className: 'dshl-note' }, t('board.turnPending')) : null,
+                        h('div', { className: 'dshl-turn-head' },
+                          h('h3', { className: 'dshl-section-title' }, t('board.queue')),
+                          h('span', { className: 'dshl-meta' }, t('board.queueOutsideHint'))),
                         queueTasks.length === 0
                           ? empty(t('board.queueEmpty'), t('board.queueHint'))
                           : queueTasks.map(task => h(QueueRow, {
@@ -3169,6 +3522,9 @@ window.__ModuleLoader__.load({
                             onStart: () => { void startTask(task.id) },
                             onMarkDone: () => { void markDone(task.id) },
                             onAssign: workspaceId => { void assignTask(task.id, workspaceId) },
+                            onAddToTurn: () => addTurnTask(task.id),
+                            inTurn: turnTasks.some(candidate => candidate.id === task.id),
+                            canAddToTurn: bundleWorkspaceId === '' || task.workspace_id === bundleWorkspaceId,
                             onOpenSession: () => { selectTask(task.id); setSessionView(task.id) },
                             onBackToReview: () => { void backToReview(task.id) },
                             onArchive: () => askArchive(task),
@@ -3183,9 +3539,11 @@ window.__ModuleLoader__.load({
                             key: task.id,
                             task,
                             t,
+                            sessionStatus: sessionStatusOf(task),
                             onSelect: () => selectTask(task.id),
                             onOpenSession: () => { selectTask(task.id); setSessionView(task.id) },
                             onClose: () => { void closeTask(task.id) },
+                            onViewDiff: () => openDiff(task.id),
                             showCycle: cycleId === 'all',
                           })))
                         : (archiveTasks.length === 0
@@ -3194,6 +3552,7 @@ window.__ModuleLoader__.load({
                             key: task.id,
                             task,
                             t,
+                            sessionStatus: sessionStatusOf(task),
                             onSelect: () => selectTask(task.id),
                             onOpenSession: () => { selectTask(task.id); setSessionView(task.id) },
                             onCancel: () => setConfirm({
@@ -3217,6 +3576,7 @@ window.__ModuleLoader__.load({
                     cycle: selectedCycle ?? boardCycles.find(cycle => cycle.id === selected.cycle_id) ?? null,
                     cycles: boardCycles,
                     milestones,
+                    workspaces,
                     diff,
                     t,
                     busy,
@@ -3240,6 +3600,8 @@ window.__ModuleLoader__.load({
                       message: t('board.cancelInLinearConfirm').replace('{id}', selected.identifier || selected.id.slice(0, 8)),
                     }),
                     onUpdateFields: patch => { void updateFields(selected, patch) },
+                    onAssign: workspaceId => { void assignTask(selected.id, workspaceId) },
+                    onViewDiff: () => openDiff(selected.id),
                   }))),        creating
           ? h(CreateTaskModal, {
             t,
@@ -3266,6 +3628,14 @@ window.__ModuleLoader__.load({
             data,
             onClose: () => setSettingsOpen(false),
             onChanged: refresh,
+          })
+          : null,
+        diffModalTask !== null
+          ? h(DiffModal, {
+            task: diffModalTask,
+            diff: diffModalDiff,
+            t,
+            onClose: () => setDiffModalTaskId(null),
           })
           : null)
     }
@@ -3310,6 +3680,6 @@ window.__ModuleLoader__.load({
 
     }
 
-    return { inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions'], apply, finalTranscript, cycleWindow }
+    return { inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions'], apply, finalTranscript, cycleWindow, TaskRow }
   },
 })

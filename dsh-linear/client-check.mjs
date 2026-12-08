@@ -28,7 +28,7 @@ const sandbox = {
 vm.createContext(sandbox)
 vm.runInContext(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), sandbox)
 
-const { inject, apply, finalTranscript, cycleWindow } = mod.factory((id) => {
+const { inject, apply, finalTranscript, cycleWindow, TaskRow } = mod.factory((id) => {
   if (id === 'react') return React
   throw new Error(`unexpected module ${id}`)
 })
@@ -86,5 +86,21 @@ assert.equal(cycleWindow([]).next, null, 'no cycles means no next')
 const future = cycleWindow([cycle(20, '2099-01-01T00:00:00.000Z', '2099-01-15T00:00:00.000Z', 'idle')])
 assert.equal(future.current, null, 'a future cycle is not current')
 assert.equal(future.next?.number, '20', 'the first future cycle is next')
+
+const doneTask = {
+  id: 't1', title: 'Done task', identifier: 'FAN-1', status: 'done',
+  diff_stat: 'a.js | 2 +-', commit_hash: 'abc1234', reviewed_at: '2026-01-01T00:00:00.000Z',
+  archived_at: '', workspaceName: 'ws', project_id: 'p', sequence: 1,
+  session_id: null, turn_id: '', cycle_id: 'c', cycle_name: '', cycle_number: '14',
+  submitted_at: '', last_error: '', source: 'linear',
+}
+const tree = TaskRow({ task: doneTask, t: key => key, badge: 'done', badgeClass: 'done', showReviewed: true, onSelect: () => {}, actions: [] })
+const hasDiffStat = node => {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node.args) && node.args[1]?.stat === doneTask.diff_stat) return true
+  return Array.isArray(node.args) && node.args.some(hasDiffStat)
+}
+assert.equal(tree.args[1].className, 'dshl-row', 'card shell comes from TaskRow')
+assert.ok(hasDiffStat(tree), 'done card renders the diff stat')
 
 console.log('dsh-linear client-check: ok')

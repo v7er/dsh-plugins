@@ -60,7 +60,7 @@ Turn dsh-linear from a kanban mirror into a **review-first work queue** for AI a
 
 - **One active cycle per workspace.** Starting a second cycle asks to close the first.
 - **One task in flight per cycle.** The next task starts only after the current task is approved. This is the main conflict guard.
-- **Per-cycle worktree.** The agent never edits the human's working tree. Worktree path: `~/.dsh/linear-worktrees/<workspaceId>/cycles-<number>`.
+- **Per-cycle worktree.** The agent never edits the human's working tree. Worktree path: `<repo>/.worktrees/cycles-<number>`, inside the workspace repo and excluded through `.git/info/exclude`.
 - **Per-cycle branch.** `cycles/<number>` (example `cycles/12`). Base branch is configurable per workspace, default `main` or `origin/HEAD`.
 - **Base refresh before each task.** If the base branch advanced, the host merges it into the cycle branch before starting. A conflict marks the cycle `blocked` and notifies the human; no agent starts.
 - **No force-push.** Rejections add commits on the same branch. The review diff is always `base_sha..HEAD`.

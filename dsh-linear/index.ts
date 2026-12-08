@@ -10,8 +10,7 @@
  */
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -66,6 +65,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   comments TEXT NOT NULL DEFAULT '[]',
+  labels TEXT NOT NULL DEFAULT '[]',
   url TEXT NOT NULL DEFAULT '',
   state_id TEXT NOT NULL DEFAULT '',
   state_name TEXT NOT NULL DEFAULT '',
@@ -159,6 +159,7 @@ const ISSUES_QUERY = `query Issues($projectId: ID!, $after: String, $since: Date
       state { id name type }
       project { id name }
       team { id key }
+      labels { nodes { id name } }
       cycle { id name number startsAt endsAt completedAt }
       projectMilestone { id name targetDate }
       comments(first: 250) { nodes { id body createdAt user { name } } }
@@ -239,6 +240,12 @@ function text(value, fallback = '') {
   return typeof value === 'string' ? value : fallback
 }
 
+/** Linear label names as the JSON stored on a task. */
+function labelsOf(issue) {
+  const nodes = Array.isArray(issue?.labels?.nodes) ? issue.labels.nodes : []
+  return JSON.stringify(nodes.map(label => text(label.name)).filter(name => name !== ''))
+}
+
 /** Linear comments as the JSON stored on a task. */
 function commentsOf(issue) {
   const nodes = Array.isArray(issue?.comments?.nodes) ? issue.comments.nodes : []
@@ -257,6 +264,69 @@ function parseComments(value) {
   } catch {
     return []
   }
+}
+
+function parseLabels(value) {
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed.filter(label => typeof label === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Normalize a workspace label list from an array or a comma-separated string. */
+function labelsFrom(value) {
+  const list = Array.isArray(value) ? value : text(value).split(',')
+  return [...new Set(list.map(label => text(label).trim()).filter(label => label !== ''))]
+}
+
+/**
+ * Pick a workspace when several share the issue's project. A workspace label
+ * that matches an issue label wins first; otherwise the words in the workspace
+ * name and folder are scored against the issue title and description. A tie or
+ * no hit returns null so the human still chooses.
+ */
+export function pickWorkspace(issue, candidates) {
+  const issueLabels = new Set(
+    (Array.isArray(issue?.labels?.nodes) ? issue.labels.nodes : [])
+      .map(label => text(label.name).toLowerCase())
+      .filter(name => name !== ''),
+  )
+  const labelScore = workspace => (Array.isArray(workspace.labels) ? workspace.labels : [])
+    .map(label => text(label).toLowerCase())
+    .filter(label => issueLabels.has(label)).length
+  const bestBy = scoreOf => {
+    let best = null
+    let bestScore = 0
+    let tied = false
+    for (const workspace of candidates) {
+      const score = scoreOf(workspace)
+      if (score > bestScore) {
+        best = workspace
+        bestScore = score
+        tied = false
+      } else if (score === bestScore && score > 0) {
+        tied = true
+      }
+    }
+    return bestScore > 0 && !tied ? best : null
+  }
+  const byLabel = bestBy(labelScore)
+  if (byLabel !== null) return byLabel
+  const issueWords = new Set(
+    `${text(issue.title)} ${text(issue.description)}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(word => word.length >= 3),
+  )
+  const wordsOf = workspace => [...new Set(
+    `${workspace.name} ${basename(workspace.path)}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(word => word.length >= 3),
+  )]
+  return bestBy(workspace => wordsOf(workspace).filter(word => issueWords.has(word)).length)
 }
 
 /** Cycle columns for one Linear issue; empty strings when the issue has none. */
@@ -319,9 +389,24 @@ function turnBranchName(cycle, number) {
   return `${cycleBranchName(cycle)}-turn-${number}`
 }
 
-/** Worktree lives outside the repo so the human checkout stays clean. */
-function worktreePathFor(workspaceId, branch) {
-  return join(homedir(), '.dsh', 'linear-worktrees', branchSlug(workspaceId), branch.replace(/[\\/]/g, '-'))
+/** Worktree lives inside the repo so it travels with the workspace. */
+function worktreePathFor(repoRoot, branch) {
+  return join(repoRoot, '.worktrees', branch.replace(/[\\/]/g, '-'))
+}
+
+/** Keep the in-repo worktree directory out of git status without touching .gitignore. */
+async function excludeWorktrees(repoRoot) {
+  const relative = await gitSafe(repoRoot, ['rev-parse', '--git-path', 'info/exclude'])
+  if (relative === '') return
+  const excludePath = resolve(repoRoot, relative)
+  try {
+    const current = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : ''
+    if (current.split(/\r?\n/).some(line => line.trim() === '.worktrees/')) return
+    mkdirSync(dirname(excludePath), { recursive: true })
+    writeFileSync(excludePath, `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}.worktrees/\n`)
+  } catch {
+    // The worktree still works; the human may see it as untracked.
+  }
 }
 
 /** Base branch: configured, then origin/HEAD, then main/master, then current. */
@@ -386,13 +471,16 @@ export function normalizeConfig(input) {
           path: text(workspace?.path).trim(),
           projectId,
           baseBranch: text(workspace?.baseBranch).trim(),
+          labels: labelsFrom(workspace?.labels),
         }
       }),
     }
   })
   const boardIds = new Set()
   const workspaceIds = new Set()
-  const projectIds = new Set()
+  // One project may feed several workspaces on the same board; two boards
+  // cannot share it because task ids are the Linear issue ids.
+  const projectBoards = new Map()
   for (const board of boards) {
     if (boardIds.has(board.id)) throw new Error(`board id "${board.id}" is used twice`)
     boardIds.add(board.id)
@@ -400,10 +488,11 @@ export function normalizeConfig(input) {
     for (const workspace of board.workspaces) {
       if (workspaceIds.has(workspace.id)) throw new Error(`workspace id "${workspace.id}" is used twice`)
       workspaceIds.add(workspace.id)
-      if (projectIds.has(workspace.projectId)) {
+      const owner = projectBoards.get(workspace.projectId)
+      if (owner !== undefined && owner !== board.id) {
         throw new Error(`project "${workspace.projectId}" is linked to more than one board`)
       }
-      projectIds.add(workspace.projectId)
+      projectBoards.set(workspace.projectId, board.id)
     }
   }
   const pollIntervalMs = Number(input.pollIntervalMs)
@@ -480,6 +569,7 @@ export function apply(ctx, rowConfig = {}) {
         source_id: "TEXT NOT NULL DEFAULT ''",
         cycle_id: "TEXT NOT NULL DEFAULT ''",
         turn_id: "TEXT NOT NULL DEFAULT ''",
+        labels: "TEXT NOT NULL DEFAULT '[]'",
         cycle_name: "TEXT NOT NULL DEFAULT ''",
         cycle_number: "TEXT NOT NULL DEFAULT ''",
         cycle_starts_at: "TEXT NOT NULL DEFAULT ''",
@@ -647,7 +737,6 @@ export function apply(ctx, rowConfig = {}) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle')
       ON CONFLICT(id) DO UPDATE SET
         board_id = excluded.board_id,
-        workspace_id = excluded.workspace_id,
         project_id = excluded.project_id,
         name = excluded.name,
         number = excluded.number,
@@ -765,6 +854,11 @@ export function apply(ctx, rowConfig = {}) {
     return board?.workspaces.find(workspace => workspace.id === task.workspace_id)
   }
 
+  const workspaceOfTurn = (turn) => {
+    const board = boardById(turn.board_id)
+    return board?.workspaces.find(workspace => workspace.id === turn.workspace_id)
+  }
+
   const buildPrompt = (task, workspace) => {
     const template = cfg.promptTemplate.trim() === '' ? DEFAULT_PROMPT : cfg.promptTemplate
     const comments = parseComments(task.comments)
@@ -835,6 +929,7 @@ export function apply(ctx, rowConfig = {}) {
   const buildTaskPrompt = (task, turn, cycle, workspace) => {
     const base = buildPrompt(task, { ...workspace, path: turn.worktree_path })
     const note = turn.note.trim() === '' ? '(none yet)' : turn.note.trim()
+    const integration = cycle.branch !== '' ? cycle.branch : (cycle.base_branch !== '' ? cycle.base_branch : 'main')
     return `${base}
 
 Turn ${turn.number} of cycle ${cycle.name || cycle.number || cycle.id}.
@@ -848,6 +943,9 @@ ${note}
 Git workflow:
 - Work only on this task in the turn worktree above.
 - Commit your changes with a message starting "${taskLabel(task)}: ".
+- After committing, send a local pull request with git-appraise:
+  git appraise request --target refs/heads/${integration} -m "${taskLabel(task)}: ${task.title}"
+  If git-appraise is not installed, skip it and say so in the submit summary.
 - Do not push.
 - When done, call the linear_task tool with action "submit" and a short summary.
 - Before submitting, update the turn note with anything that must run after this branch merges (migrations, version bumps, generated files) using linear_task action "note". Keep it short.
@@ -855,8 +953,9 @@ Git workflow:
   }
 
   const rejectionPrompt = (task, turn, cycle, reason) => {
-    const base = cycle.base_branch === '' ? 'main' : cycle.base_branch
+    const base = turn.base_branch === '' ? (cycle.base_branch === '' ? 'main' : cycle.base_branch) : turn.base_branch
     const upstream = cycle.branch === '' ? `origin/${base}` : cycle.branch
+    const target = cycle.branch === '' ? `refs/heads/${base}` : `refs/heads/${cycle.branch}`
     return `Review rejected for ${taskLabel(task)}: ${task.title}
 
 Reason: ${reason}
@@ -865,7 +964,9 @@ Before editing, refresh the turn branch:
   git fetch || true
   git rebase ${upstream} || git merge ${upstream}
 
-Resolve any conflicts. Then fix the reason, commit with a message starting "${taskLabel(task)}: ", update the turn note if the post-merge steps changed, and call linear_task with action "submit".`
+Resolve any conflicts. Then fix the reason, commit with a message starting "${taskLabel(task)}: ", update the turn note if the post-merge steps changed, send the local pull request again with:
+  git appraise request --target ${target} -m "${taskLabel(task)}: ${task.title}"
+and call linear_task with action "submit".`
   }
 
   const startTask = async (task, workspace, options: any = {}) => {
@@ -931,8 +1032,14 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     const board = boardById(task.board_id)
     const workspace = board?.workspaces.find(candidate => candidate.id === workspaceId)
     if (workspace === undefined) throw new Error('unknown workspace')
-    database.prepare("UPDATE tasks SET workspace_id = ?, status = 'pending_approval', updated_at = ? WHERE id = ?")
-      .run(workspaceId, new Date().toISOString(), taskId)
+    // A task already in a turn has a worktree in its old workspace; moving it
+    // would leave that turn half in one repo and half in another.
+    if (task.turn_id !== '') throw new Error('This task is already in a turn; finish or archive it before changing its workspace')
+    // A queued task stays queued. Only a task that had no workspace yet goes
+    // through the approval gate.
+    const status = task.status === 'unassigned' || task.status === 'backlog' ? 'pending_approval' : task.status
+    database.prepare("UPDATE tasks SET workspace_id = ?, status = ?, updated_at = ? WHERE id = ?")
+      .run(workspaceId, status, new Date().toISOString(), taskId)
     notifyAdded(task, workspace)
   }
 
@@ -949,7 +1056,12 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
         errors.push(`${board.name}: no Linear API key`)
         continue
       }
+      // One project may feed several workspaces; read it once per board.
+      const projects = new Map()
       for (const workspace of board.workspaces) {
+        if (!projects.has(workspace.projectId)) projects.set(workspace.projectId, workspace)
+      }
+      for (const workspace of projects.values()) {
         // The first read of a project imports its backlog without starting
         // anything: only issues that appear afterwards are treated as new work.
         const bootstrapped = (await getMeta(`bootstrapped:${board.id}:${workspace.projectId}`)) !== undefined
@@ -1017,7 +1129,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
           if (seen.has(seenKey)) continue
           seen.add(seenKey)
           const stateType = text(issue.state?.type)
-          const existing = database.prepare('SELECT id, status, source, archived_at FROM tasks WHERE board_id = ? AND (source_id = ? OR id = ?)')
+          const existing = database.prepare('SELECT id, status, source, archived_at, workspace_id FROM tasks WHERE board_id = ? AND (source_id = ? OR id = ?)')
             .get(board.id, issue.id, issue.id)
           // Done work is not synced: a Linear task that finishes leaves the board.
           // A closed task stays archived instead of being deleted, so the next
@@ -1038,17 +1150,19 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
           const milestone = milestoneOf(issue)
           if (existing === undefined) {
             const candidates = board.workspaces.filter(candidate => candidate.projectId === issue.project?.id)
-            const workspaceId = candidates.length === 1 ? candidates[0].id : null
+            const picked = candidates.length === 1 ? candidates[0] : pickWorkspace(issue, candidates)
+            const workspaceId = picked?.id ?? null
             const status = workspaceId === null ? 'unassigned' : 'pending_approval'
             database.prepare(`INSERT INTO tasks
-              (id, board_id, identifier, title, description, comments, url, state_id, state_name, state_type, project_id, team_id, workspace_id, status, session_id, source, source_id, cycle_id, cycle_name, cycle_number, cycle_starts_at, cycle_ends_at, milestone_id, milestone_name, milestone_target_date, priority, estimate, created_at, updated_at, synced_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+              (id, board_id, identifier, title, description, comments, labels, url, state_id, state_name, state_type, project_id, team_id, workspace_id, status, session_id, source, source_id, cycle_id, cycle_name, cycle_number, cycle_starts_at, cycle_ends_at, milestone_id, milestone_name, milestone_target_date, priority, estimate, created_at, updated_at, synced_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
               issue.id,
               board.id,
               text(issue.identifier),
               text(issue.title),
               text(issue.description),
               commentsOf(issue),
+              labelsOf(issue),
               text(issue.url),
               text(issue.state?.id),
               text(issue.state?.name),
@@ -1077,14 +1191,15 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
             if (bootstrapped && !force) {
               const task = database.prepare('SELECT * FROM tasks WHERE id = ? AND board_id = ?').get(issue.id, board.id)
               if (workspaceId === null) offerChoice(task, candidates)
-              else notifyAdded(task, candidates[0])
+              else notifyAdded(task, picked)
             }
           } else {
-            database.prepare(`UPDATE tasks SET identifier = ?, title = ?, description = ?, comments = ?, url = ?, state_id = ?, state_name = ?, state_type = ?, project_id = ?, team_id = ?, source = 'linear', source_id = ?, cycle_id = ?, cycle_name = ?, cycle_number = ?, cycle_starts_at = ?, cycle_ends_at = ?, milestone_id = ?, milestone_name = ?, milestone_target_date = ?, priority = ?, estimate = ?, updated_at = ?, synced_at = ? WHERE id = ? AND board_id = ?`).run(
+            database.prepare(`UPDATE tasks SET identifier = ?, title = ?, description = ?, comments = ?, labels = ?, url = ?, state_id = ?, state_name = ?, state_type = ?, project_id = ?, team_id = ?, source = 'linear', source_id = ?, cycle_id = ?, cycle_name = ?, cycle_number = ?, cycle_starts_at = ?, cycle_ends_at = ?, milestone_id = ?, milestone_name = ?, milestone_target_date = ?, priority = ?, estimate = ?, updated_at = ?, synced_at = ? WHERE id = ? AND board_id = ?`).run(
               text(issue.identifier),
               text(issue.title),
               text(issue.description),
               commentsOf(issue),
+              labelsOf(issue),
               text(issue.url),
               text(issue.state?.id),
               text(issue.state?.name),
@@ -1111,6 +1226,18 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
             if (existing.status === 'backlog') {
               database.prepare("UPDATE tasks SET status = 'pending_approval', updated_at = ? WHERE id = ? AND board_id = ?")
                 .run(now, existing.id, board.id)
+            }
+            // An unassigned task can become assignable when labels or workspace
+            // links change. A manual assignment is never overwritten.
+            if (existing.status === 'unassigned' && text(existing.workspace_id) === '') {
+              const candidates = board.workspaces.filter(candidate => candidate.projectId === issue.project?.id)
+              const picked = candidates.length === 1 ? candidates[0] : pickWorkspace(issue, candidates)
+              if (picked !== undefined) {
+                database.prepare("UPDATE tasks SET workspace_id = ?, status = 'pending_approval', updated_at = ? WHERE id = ? AND board_id = ?")
+                  .run(picked.id, now, existing.id, board.id)
+                const task = database.prepare('SELECT * FROM tasks WHERE id = ? AND board_id = ?').get(existing.id, board.id)
+                notifyAdded(task, picked)
+              }
             }
           }
         }
@@ -1318,8 +1445,9 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     if ((await gitSafe(path, ['rev-parse', '--show-toplevel'])) === '') {
       throw new Error(`"${path}" is not a git repository`)
     }
-    if (cfg.boards.some(candidate => candidate.workspaces.some(workspace => workspace.projectId === projectId))) {
-      throw new Error('That project is already linked to a board')
+    if (cfg.boards.some(candidate => candidate.id !== board.id
+      && candidate.workspaces.some(workspace => workspace.projectId === projectId))) {
+      throw new Error('That project is already linked to another board')
     }
     if (board.workspaces.some(workspace => workspace.projectId === projectId && workspace.path === path)) {
       throw new Error('That project is already linked to this directory')
@@ -1330,6 +1458,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
       path,
       projectId,
       baseBranch: text(workspaceInput?.baseBranch).trim(),
+      labels: labelsFrom(workspaceInput?.labels),
     }
     return saveConfig({
       boards: cfg.boards.map(candidate => candidate.id === boardId
@@ -1419,6 +1548,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
       tasks: tasks.map(task => ({
         ...task,
         comments: parseComments(task.comments),
+        labels: parseLabels(task.labels),
         workspaceName: workspaceOf(task)?.name ?? '',
         boardName: boardById(task.board_id)?.name ?? '',
       })),
@@ -1625,20 +1755,13 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     if (pending !== undefined) throw new Error('Review the previous turn before starting a new one')
     const working = database.prepare("SELECT id FROM turns WHERE cycle_id = ? AND state = 'working' LIMIT 1").get(cycle.id)
     if (working !== undefined) throw new Error('A turn is already working in this cycle')
-    const taskId = text(input?.taskId)
-    const queue = taskId === ''
-      ? database.prepare("SELECT * FROM tasks WHERE cycle_id = ? AND status = 'todo' AND archived_at = '' ORDER BY sequence ASC, priority DESC, created_at ASC").all(cycle.id)
-      : database.prepare("SELECT * FROM tasks WHERE id = ? AND status = 'todo'").all(taskId)
-    if (queue.length === 0) throw new Error('No queued task to start')
-    const workspace = workspaceForCycle(cycle)
-    if (workspace === undefined) throw new Error('No workspace links this cycle')
     const latest = await latestTurnForCycle(cycle.id)
     if (latest?.state === 'blocked') {
       const next = database.prepare("SELECT * FROM tasks WHERE turn_id = ? AND status = 'todo' ORDER BY sequence ASC, priority DESC, created_at ASC LIMIT 1").get(latest.id)
       if (next !== undefined) {
         database.prepare("UPDATE turns SET state = 'working', last_error = '' WHERE id = ?").run(latest.id)
         try {
-          await startTask(next, workspace)
+          await startTask(next, workspaceOf(next) ?? workspaceForCycle(cycle))
         } catch (error) {
           database.prepare("UPDATE turns SET state = 'blocked', last_error = ? WHERE id = ?").run(message(error), latest.id)
           throw error
@@ -1646,10 +1769,37 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
         return database.prepare('SELECT * FROM turns WHERE id = ?').get(latest.id)
       }
     }
+    const taskId = text(input?.taskId)
+    const taskIds = Array.isArray(input?.taskIds)
+      ? [...new Set(input.taskIds.map(id => text(id)).filter(id => id !== ''))]
+      : []
+    let queue
+    if (taskIds.length > 0) {
+      const placeholders = taskIds.map(() => '?').join(', ')
+      queue = database.prepare(`SELECT * FROM tasks
+        WHERE id IN (${placeholders}) AND cycle_id = ? AND status = 'todo'
+          AND archived_at = '' AND workspace_id <> '' AND turn_id = ''
+        ORDER BY sequence ASC, priority DESC, created_at ASC`).all(...taskIds, cycle.id)
+      if (queue.length !== taskIds.length) throw new Error('Some selected tasks are not queued in this cycle')
+    } else if (taskId !== '') {
+      queue = database.prepare("SELECT * FROM tasks WHERE id = ? AND status = 'todo' AND workspace_id <> '' AND turn_id = ''").all(taskId)
+    } else {
+      queue = database.prepare("SELECT * FROM tasks WHERE cycle_id = ? AND status = 'todo' AND archived_at = '' AND workspace_id <> '' AND turn_id = '' ORDER BY sequence ASC, priority DESC, created_at ASC").all(cycle.id)
+    }
+    if (queue.length === 0) throw new Error('No queued task to start')
+    // A cycle can hold tasks from several workspaces when they share a Linear
+    // project. One turn runs in one worktree, so a bundle must stay in one
+    // workspace; without a bundle, start only the first task's workspace.
+    const workspaceIds = new Set(queue.map(task => task.workspace_id))
+    if (workspaceIds.size > 1) throw new Error('A turn runs in one workspace; select tasks from one workspace')
+    const workspace = workspaceOf(queue[0]) ?? workspaceForCycle(cycle)
+    if (workspace === undefined) throw new Error('No workspace links this cycle')
+    const turnQueue = taskIds.length > 0 ? queue : queue.filter(task => task.workspace_id === workspace.id)
+    if (turnQueue.length === 0) throw new Error('No queued task for this workspace')
     const started = await ensureCycleStarted(cycle.id)
     const repoRoot = await repoRootOf(workspace)
     await gitSafe(repoRoot, ['fetch', '--prune'])
-    const baseBranch = started.base_branch
+    const baseBranch = workspace.baseBranch === '' ? await detectBaseBranch(repoRoot) : workspace.baseBranch
     const integration = started.branch
     const remoteRef = await resolveBaseRef(repoRoot, baseBranch)
     const integrationExists = (await gitSafe(repoRoot, ['rev-parse', '--verify', `refs/heads/${integration}`])) !== ''
@@ -1664,11 +1814,23 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     }
     const baseRef = integrationExists ? integration : remoteRef
     const baseSha = await git(repoRoot, ['rev-parse', baseRef])
+    // git-appraise targets the integration ref; create it at the base so the
+    // first turn can request a review before the turn finishes.
+    if (!integrationExists) {
+      await git(repoRoot, ['update-ref', `refs/heads/${integration}`, baseSha])
+    }
+    // The first turn fixes the cycle's primary workspace, so Merge cycle and
+    // the cycle header point at a repo that actually has the branch.
+    if (started.workspace_id !== workspace.id && latest === undefined) {
+      database.prepare('UPDATE cycles SET workspace_id = ?, base_branch = ?, base_sha = ? WHERE id = ?')
+        .run(workspace.id, baseBranch, baseSha, cycle.id)
+    }
     const number = Number(database.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM turns WHERE cycle_id = ?').get(cycle.id)?.value ?? 0) + 1
     const branch = turnBranchName(started, number)
-    const worktreePath = worktreePathFor(workspace.id, branch)
+    const worktreePath = worktreePathFor(repoRoot, branch)
     mkdirSync(dirname(worktreePath), { recursive: true })
     await gitSafe(repoRoot, ['worktree', 'prune'])
+    await excludeWorktrees(repoRoot)
     const hasWorktree = existsSync(worktreePath)
       && (await gitSafe(worktreePath, ['rev-parse', '--is-inside-work-tree'])) === 'true'
     if (!hasWorktree) {
@@ -1726,11 +1888,11 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
       baseSha,
       now,
     )
-    for (const task of queue) {
+    for (const task of turnQueue) {
       database.prepare('UPDATE tasks SET turn_id = ?, updated_at = ? WHERE id = ?').run(id, now, task.id)
     }
     database.prepare('UPDATE cycles SET worktree_path = ?, base_sha = ? WHERE id = ?').run(worktreePath, baseSha, cycle.id)
-    const first = database.prepare('SELECT * FROM tasks WHERE id = ?').get(queue[0].id)
+    const first = database.prepare('SELECT * FROM tasks WHERE id = ?').get(turnQueue[0].id)
     try {
       await startTask(first, workspace)
     } catch (error) {
@@ -1993,7 +2155,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     if (cycle === undefined) throw new Error('No cycle for this task')
     const turn = await turnById(task.turn_id)
     if (turn === undefined) throw new Error('No turn for this task')
-    const workspace = workspaceForCycle(cycle)
+    const workspace = workspaceOf(task) ?? workspaceForCycle(cycle)
     if (workspace === undefined) throw new Error('No workspace links this cycle')
     const now = new Date().toISOString()
     database.prepare("UPDATE tasks SET status = 'doing', review_state = 'rejected', review_reason = ?, reviewed_at = ?, last_error = '', updated_at = ? WHERE id = ?")
@@ -2067,14 +2229,16 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     return database.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id)
   }
 
-  const notifyTurnReady = (turn, cycle, head) => {
+  const notifyTurnReady = (turn, cycle, head, repoRoot) => {
     const notifications = ctx.get('notifications')
     if (notifications === undefined) return
     const id = `linear-turn-${turn.id}`
+    const base = turn.base_branch === '' ? (cycle.base_branch === '' ? 'main' : cycle.base_branch) : turn.base_branch
+    const note = turn.note.trim() === '' ? '' : ` After merge: ${turn.note.trim()}`
     notifications.push({
       id,
       title: `Turn ${turn.number} ready · ${cycle.branch}`,
-      body: `Branch ${cycle.branch} is at ${head.slice(0, 7)}.${turn.note.trim() === '' ? '' : ` After merge: ${turn.note.trim()}`} Review, merge, or open a pull request.`,
+      body: `Branch ${cycle.branch} is at ${head.slice(0, 7)} in ${repoRoot}. Not merged into ${base}.${note} Review: git diff ${base}...${cycle.branch}. Merge: git checkout ${base} && git merge --no-ff ${cycle.branch}.`,
       kind: 'linear',
       source: 'dsh-linear',
       actions: [{ id: 'open-review', label: 'Open board' }],
@@ -2092,7 +2256,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     const database = await db()
     const cycle = await cycleById(turn.cycle_id)
     if (cycle === undefined) throw new Error('No cycle for this turn')
-    const workspace = workspaceForCycle(cycle)
+    const workspace = workspaceOfTurn(turn) ?? workspaceForCycle(cycle)
     if (workspace === undefined) throw new Error('No workspace links this cycle')
     const repoRoot = await repoRootOf(workspace)
     const head = await git(turn.worktree_path, ['rev-parse', 'HEAD'])
@@ -2100,7 +2264,7 @@ Resolve any conflicts. Then fix the reason, commit with a message starting "${ta
     const now = new Date().toISOString()
     database.prepare("UPDATE turns SET state = 'review', finished_at = ?, last_error = '' WHERE id = ?").run(now, turn.id)
     database.prepare('UPDATE cycles SET worktree_path = ?, base_sha = ? WHERE id = ?').run(turn.worktree_path, head, cycle.id)
-    notifyTurnReady(turn, cycle, head)
+    notifyTurnReady(turn, cycle, head, repoRoot)
   }
 
   /** Start the next queued task in the turn, or publish the turn when the queue is empty. */

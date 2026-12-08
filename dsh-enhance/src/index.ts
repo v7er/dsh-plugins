@@ -2,13 +2,14 @@
  * dsh-enhance Host half: owns ttyd processes and exposes them to the browser
  * through one same-origin route. The browser half only renders iframes.
  */
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import { createServer as createHttpServer, request } from 'node:http'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseNameStatusZ, parseNumstatZ, parseRefs, parseStatusEntries, safeJoin, withinRoot, type GitRefName } from './git-tree.ts'
 
 export const name = '@local/dsh-enhance'
 export const inject = ['webServer']
@@ -196,6 +197,136 @@ function sendJson(res: any, status: number, body: any) {
   res.end(data)
 }
 
+const GIT_MAX_FILE = 512 * 1024
+const GIT_BIN = ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git']
+  .find((candidate) => existsSync(candidate)) ?? 'git'
+
+/** Run git without a shell, bounded in time and output. */
+function runGit(cwd: string, args: string[], timeout = 15_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(GIT_BIN, ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      timeout,
+      maxBuffer: 16 * 1024 * 1024,
+    }, (error, stdout) => {
+      if (error !== null) reject(error)
+      else resolve(stdout)
+    })
+  })
+}
+
+/** Last meaningful lines of a failed Git command, for the pane's notice. */
+function gitErrorText(error: unknown): string {
+  const failure = error as { stderr?: unknown; stdout?: unknown } | null
+  const stderr = typeof failure?.stderr === 'string' ? failure.stderr.trim() : ''
+  const stdout = typeof failure?.stdout === 'string' ? failure.stdout.trim() : ''
+  const text = stderr !== '' ? stderr : stdout
+  if (text === '') return error instanceof Error ? error.message : String(error)
+  return text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-2).join(' ')
+}
+
+/** Resolve a directory to its repository root, or undefined outside Git. */
+async function gitRepo(cwd: string): Promise<{ root: string; name: string; branch: string } | undefined> {
+  if (!existsSync(cwd)) return undefined
+  try {
+    const root = (await runGit(cwd, ['rev-parse', '--show-toplevel'])).trim()
+    if (root === '') return undefined
+    let branch = ''
+    try {
+      branch = (await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()
+    } catch {
+      // an unborn branch has no name yet
+    }
+    return { root, name: basename(root), branch }
+  } catch {
+    return undefined
+  }
+}
+
+interface GitCommitInfo {
+  hash: string
+  short: string
+  author: string
+  date: string
+  parents: string[]
+  subject: string
+  refs: GitRefName[]
+}
+
+/** Every branch, remote branch and tag, keyed by commit. */
+async function gitRefs(root: string): Promise<Map<string, GitRefName[]>> {
+  let output = ''
+  try {
+    output = await runGit(root, [
+      'for-each-ref', '--format=%(objectname) %(refname) %(symref)', 'refs/heads', 'refs/remotes', 'refs/tags',
+    ])
+  } catch {
+    return new Map()
+  }
+  return parseRefs(output)
+}
+
+/** Recent commits, newest first; an unborn branch has none. */
+async function gitLog(root: string): Promise<GitCommitInfo[]> {
+  let output = ''
+  try {
+    output = await runGit(root, ['log', '-n', '32', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s'])
+  } catch {
+    return []
+  }
+  const refs = await gitRefs(root)
+  return output.split('\n').filter((line) => line !== '').map((line) => {
+    const [hash = '', short = '', author = '', date = '', parents = '', subject = ''] = line.split('\x1f')
+    return {
+      hash, short, author, date, parents: parents.split(' ').filter((parent) => parent !== ''), subject,
+      refs: refs.get(hash) ?? [],
+    }
+  })
+}
+
+/** Changed files for one commit, or for the working tree. */
+async function gitChanges(root: string, rev: string) {
+  if (rev === 'current') {
+    const entries = parseStatusEntries(await runGit(root, ['status', '--porcelain', '-z', '--untracked-files=all']))
+    let counts = new Map<string, { additions: number | null; deletions: number | null }>()
+    try {
+      counts = parseNumstatZ(await runGit(root, ['diff', '--numstat', '-z', '-M', 'HEAD']))
+    } catch {
+      // an unborn HEAD has nothing to diff against
+    }
+    return entries.map(({ path, oldPath, index, worktree, code }) => ({
+      path, oldPath, status: code, index, worktree, ...(counts.get(path) ?? {}),
+    }))
+  }
+  const rows = parseNameStatusZ(await runGit(root, [
+    'diff-tree', '--no-commit-id', '--name-status', '-z', '-r', '-M', '--root', rev,
+  ]))
+  let counts = new Map<string, { additions: number | null; deletions: number | null }>()
+  try {
+    counts = parseNumstatZ(await runGit(root, [
+      'diff-tree', '--no-commit-id', '--numstat', '-z', '-r', '-M', '--root', rev,
+    ]))
+  } catch {
+    // counts are decoration; the file list still renders
+  }
+  return rows.map((row) => ({ ...row, ...(counts.get(row.path) ?? {}) }))
+}
+
+/** Unified diff for one file, capped for the browser. */
+async function gitDiff(root: string, rev: string, path: string): Promise<{ diff: string; truncated?: boolean }> {
+  const args = rev === 'current'
+    ? ['diff', '-M', 'HEAD', '--', path]
+    : ['show', '--format=', '--patch', '-M', rev, '--', path]
+  let output = ''
+  try {
+    output = await runGit(root, args)
+  } catch {
+    output = ''
+  }
+  if (output.length > GIT_MAX_FILE) return { diff: output.slice(0, GIT_MAX_FILE), truncated: true }
+  return { diff: output }
+}
+
 export function apply(ctx: any, config: any = {}) {
   const here = dirname(fileURLToPath(import.meta.url))
   const rootDir = existsSync(join(here, 'config.json')) ? here : join(here, '..')
@@ -251,6 +382,10 @@ export function apply(ctx: any, config: any = {}) {
         : { left: ['session'], center: ['cwd'], right: ['status', 'time'] },
       virtualGroups: raw.virtualGroups !== false,
       splitPanes: raw.splitPanes !== false,
+      rightbar: raw.rightbar !== false,
+      flow: raw.flow !== false,
+      editorTab: raw.editorTab !== false,
+      gitSplit: raw.gitSplit !== false,
     }
   }
   const ttydPath = findTtyd(config)
@@ -567,7 +702,7 @@ export function apply(ctx: any, config: any = {}) {
     return { editorId: def.id, url: entry.url }
   }
 
-  const commandHelp = 'Subcommands: status, terminal [shell], editor [id], stop <terminal|editor> <id>, config'
+  const commandHelp = 'Subcommands: status, terminal [shell], editor [id], review, stop <terminal|editor> <id>, config'
 
   const runCommand = async (rawInput: string): Promise<{ kind: 'success' | 'error'; text: string }> => {
     const parts = rawInput.trim().split(/\s+/).filter((part) => part !== '')
@@ -589,6 +724,7 @@ export function apply(ctx: any, config: any = {}) {
       return { kind: 'success', text: `Terminal ${terminal.id} ready: ${terminal.url}` }
     }
     if (sub === 'editor') {
+      if (readConfig().editorTab === false) return { kind: 'error', text: 'Editor tab is disabled in settings.' }
       const id = parts[1] ?? editorDefs().find((editor) => editorAvailability(editor).available)?.id
       if (id === undefined) return { kind: 'error', text: 'No editor is available.' }
       const started = await startEditor(id)
@@ -596,6 +732,9 @@ export function apply(ctx: any, config: any = {}) {
         kind: 'success',
         text: started.url !== undefined ? `${id} ready: ${started.url}` : `${id} opened on your desktop.`,
       }
+    }
+    if (sub === 'review') {
+      return { kind: 'success', text: 'Review opens in the right sidebar: select the Review tab, or run /enhance and pick Review.' }
     }
     if (sub === 'stop') {
       const kind = parts[1]
@@ -616,8 +755,8 @@ export function apply(ctx: any, config: any = {}) {
   ctx.inject(['commands'], (scope: EnhanceCommandScope) => {
     scope.effect(() => scope.commands.register({
       name: 'enhance',
-      description: 'Open a terminal or editor, or report dsh-enhance status',
-      input: { hint: '<status|terminal|editor|stop|config>' },
+      description: 'Open a terminal, editor, or review, or report dsh-enhance status',
+      input: { hint: '<status|terminal|editor|review|stop|config>' },
       handler: ({ rawInput }) => runCommand(rawInput),
     }), 'dsh-enhance: /enhance command')
   })
@@ -718,6 +857,166 @@ export function apply(ctx: any, config: any = {}) {
       }
     },
   }), 'dsh-enhance: decorators route')
+
+  // Repository view and the working-tree actions for the split Git pane.
+  // Every path resolves under the repository root and symlinks may not leave it.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-enhance/git',
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        sendJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      try {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const cwd = url.searchParams.get('cwd') ?? ''
+        const op = url.searchParams.get('op') ?? 'repo'
+        if (cwd === '' || !existsSync(cwd)) throw new Error('cwd not found')
+        const repo = await gitRepo(cwd)
+        if (repo === undefined) {
+          sendJson(res, 200, { root: null })
+          return
+        }
+        const realRoot = realpathSync(repo.root)
+
+        // Writes run only for a resolved repository, with no shell and no
+        // user-supplied flags; the commit message and the edited file body are
+        // the only free text, and every path stays under the root.
+        if (req.method === 'POST') {
+          const body = await readJson(req)
+          const path = typeof body.path === 'string' ? body.path : ''
+          // One path, a folder, or a multi-file selection; [] means everything.
+          const paths: string[] = Array.isArray(body.paths)
+            ? body.paths.filter((entry: unknown): entry is string => typeof entry === 'string' && entry !== '')
+            : path === '' ? [] : [path]
+          if (paths.length > 200) throw new Error('too many paths') // shortcut: 200 per call, batch if needed
+          for (const entry of paths) {
+            if (safeJoin(realRoot, entry) === undefined) throw new Error('path outside the repository')
+          }
+          if (op === 'stage') {
+            await runGit(repo.root, paths.length === 0 ? ['add', '-A'] : ['add', '-A', '--', ...paths])
+            sendJson(res, 200, { ok: true })
+            return
+          }
+          if (op === 'unstage') {
+            try {
+              await runGit(repo.root, paths.length === 0
+                ? ['reset', '-q', 'HEAD']
+                : ['reset', '-q', 'HEAD', '--', ...paths])
+            } catch {
+              // An unborn HEAD has no commit to reset to; drop the index entries.
+              await runGit(repo.root, ['rm', '--cached', '-r', '-f', '-q', '--', ...(paths.length === 0 ? ['.'] : paths)])
+            }
+            sendJson(res, 200, { ok: true })
+            return
+          }
+          if (op === 'write') {
+            if (paths.length !== 1) throw new Error('one path required')
+            const content = typeof body.content === 'string' ? body.content : null
+            if (content === null) throw new Error('content required')
+            if (Buffer.byteLength(content, 'utf8') > GIT_MAX_FILE) throw new Error('file too large')
+            const target = safeJoin(realRoot, paths[0])
+            if (target === undefined) throw new Error('path outside the repository')
+            const real = realpathSync(target)
+            if (!withinRoot(realRoot, real)) throw new Error('path outside the repository')
+            const before = statSync(real)
+            if (!before.isFile()) throw new Error('not a file')
+            const mtime = typeof body.mtime === 'number' ? body.mtime : undefined
+            if (mtime !== undefined && Math.abs(before.mtimeMs - mtime) > 1) {
+              throw new Error('file changed on disk; reload and retry')
+            }
+            writeFileSync(real, content, 'utf8')
+            sendJson(res, 200, { ok: true, mtime: statSync(real).mtimeMs })
+            return
+          }
+          if (op === 'commit') {
+            const message = typeof body.message === 'string' ? body.message.trim() : ''
+            if (message === '') throw new Error('commit message required')
+            if (message.length > 2_000) throw new Error('commit message too long')
+            await runGit(repo.root, ['commit', '-m', message])
+            sendJson(res, 200, { ok: true, hash: (await runGit(repo.root, ['rev-parse', '--short', 'HEAD'])).trim() })
+            return
+          }
+          if (op === 'push') {
+            const output = await runGit(repo.root, ['push'], 60_000)
+            const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
+            sendJson(res, 200, { ok: true, message })
+            return
+          }
+          if (op === 'merge') {
+            // Only a ref name from our own `for-each-ref` output; never a flag.
+            const ref = typeof body.ref === 'string' ? body.ref : ''
+            if (!/^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,200}$/u.test(ref) || ref.includes('..')) {
+              throw new Error('bad ref')
+            }
+            const output = await runGit(repo.root, ['merge', '--no-edit', ref], 120_000)
+            const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
+            sendJson(res, 200, { ok: true, ref, message })
+            return
+          }
+          throw new Error('unknown op')
+        }
+        if (op === 'repo') {
+          let head = ''
+          try {
+            head = (await runGit(repo.root, ['rev-parse', 'HEAD'])).trim()
+          } catch {
+            // an unborn branch has no commit yet
+          }
+          sendJson(res, 200, { ...repo, head, commits: await gitLog(repo.root) })
+          return
+        }
+        if (op === 'changes') {
+          const rev = url.searchParams.get('rev') ?? 'current'
+          if (rev !== 'current' && !/^[0-9a-fA-F]{4,40}$/u.test(rev)) throw new Error('bad revision')
+          sendJson(res, 200, { files: await gitChanges(repo.root, rev) })
+          return
+        }
+        if (op === 'diff') {
+          const rev = url.searchParams.get('rev') ?? 'current'
+          if (rev !== 'current' && !/^[0-9a-fA-F]{4,40}$/u.test(rev)) throw new Error('bad revision')
+          const path = url.searchParams.get('path') ?? ''
+          if (path === '' || safeJoin(realRoot, path) === undefined) throw new Error('path outside the repository')
+          sendJson(res, 200, { path, ...(await gitDiff(repo.root, rev, path)) })
+          return
+        }
+        if (op === 'file') {
+          const path = url.searchParams.get('path') ?? ''
+          const rev = url.searchParams.get('rev') ?? 'current'
+          if (safeJoin(realRoot, path) === undefined) throw new Error('path outside the repository')
+          if (rev !== 'current') {
+            if (!/^[0-9a-fA-F]{4,40}$/u.test(rev)) throw new Error('bad revision')
+            const text = await runGit(repo.root, ['show', rev + ':' + path])
+            if (text.length > GIT_MAX_FILE) {
+              sendJson(res, 200, { path, size: text.length, tooLarge: true })
+              return
+            }
+            const binary = text.slice(0, 8192).includes('\0')
+            sendJson(res, 200, { path, size: text.length, binary, content: binary ? '' : text })
+            return
+          }
+          const target = safeJoin(realRoot, path)
+          if (target === undefined) throw new Error('path outside the repository')
+          const real = realpathSync(target)
+          if (!withinRoot(realRoot, real)) throw new Error('path outside the repository')
+          const stat = statSync(real)
+          if (!stat.isFile()) throw new Error('not a file')
+          if (stat.size > GIT_MAX_FILE) {
+            sendJson(res, 200, { path, size: stat.size, tooLarge: true })
+            return
+          }
+          const bytes = readFileSync(real)
+          const binary = bytes.subarray(0, 8192).includes(0)
+          sendJson(res, 200, { path, size: stat.size, mtime: stat.mtimeMs, binary, content: binary ? '' : bytes.toString('utf8') })
+          return
+        }
+        sendJson(res, 400, { error: 'unknown op' })
+      } catch (error) {
+        sendJson(res, 400, { error: gitErrorText(error) })
+      }
+    },
+  }), 'dsh-enhance: git route')
 
   const jsonFileRoute = (path: string, filePath: string, fallback: any) => ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

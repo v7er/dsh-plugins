@@ -39,7 +39,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    minify: false,
+    minify: 'esbuild',
     target: 'es2022',
     lib: {
       entry: 'src/client.ts',
@@ -48,6 +48,9 @@ export default defineConfig({
     },
     rollupOptions: {
       external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
+      // The DSH client loader runs one file; Shiki's lazy grammars cannot be
+      // separate chunks, so fold them into client.js.
+      output: { inlineDynamicImports: true },
     },
   },
 })

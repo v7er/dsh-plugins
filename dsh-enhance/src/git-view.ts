@@ -1,0 +1,2029 @@
+/**
+ * Split workbench: a horizontal commit timeline with its branch lanes, changed
+ * files, and the diff or file on the left; the shipped Conversation content on
+ * the right. Registered over `main.conversation` only while the focused Session
+ * sits in a Git repository.
+ */
+import React from 'react'
+import { diffSides, parseUnifiedDiff, type DiffRow } from './git-diff'
+import { buildGraph } from './git-graph'
+import { buildFileTree, rangeKeys, type GitTreeNode } from './git-file-tree'
+import { highlightHtml, highlightLines, type HighToken } from './highlight'
+import type { GitChange, GitRefName } from './git-tree'
+
+const h: any = React.createElement
+
+const DIFF_ROW_LIMIT = 2500
+// shortcut: Shiki is skipped above 200 KB so a giant file cannot freeze the pane.
+const HIGHLIGHT_MAX = 200_000
+const HISTORY_LIMIT = 32
+const HISTORY_COL = 248
+const HISTORY_LANE = 16
+const HISTORY_TOP = 12
+const HISTORY_DOT = 14
+const CHANGES_MIN = 180
+const CHANGES_MAX = 520
+const SPLIT_MIN = 25
+const SPLIT_MAX = 75
+const AUTO_REFRESH_MS = 3000
+
+type Translate = (key: string, params?: Record<string, string | number>) => string
+type SelectorHook = (selector: (value: any) => any) => any
+type RenderFactories = (name: string, props: object, options?: object) => React.ReactNode
+
+export interface GitSplitProps {
+  t: Translate
+  sessionId?: string
+  useSession?: SelectorHook
+  useSessions?: SelectorHook
+  useConversation?: SelectorHook
+  renderFactorySlot?: RenderFactories
+  toggleSidebar?: () => void
+}
+
+interface RepoCommit {
+  hash: string
+  short: string
+  author: string
+  date: string
+  parents: string[]
+  subject: string
+  refs?: GitRefName[]
+}
+
+interface RepoInfo {
+  root: string
+  name: string
+  branch: string
+  head?: string
+  commits: RepoCommit[]
+}
+
+interface FileInfo {
+  content?: string
+  size?: number
+  mtime?: number
+  binary?: boolean
+  tooLarge?: boolean
+  error?: string
+}
+
+/** Stand-in for a missing standard hook, keeping hook order stable. */
+function useAbsent(selector: (value: unknown) => unknown): unknown {
+  return selector(undefined)
+}
+
+/** Resolve the shell phase the same way the shipped main panel does. */
+function phaseOf(session: any, conversation: any): string {
+  if (session === undefined || conversation === undefined) return 'blank'
+  const active = (conversation.activeTargets?.size ?? 0) > 0
+    || (!session.blank && !session.awaitingFirstTurn)
+    || session.running
+  return active ? 'active' : session.promptAttempted ? 'engaging' : 'blank'
+}
+
+async function fetchGit(params: Record<string, string>): Promise<any> {
+  const query = new URLSearchParams(params).toString()
+  const response = await fetch('/dsh-enhance/git?' + query)
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
+  return data
+}
+
+/** Working-tree and commit actions post to the same route. */
+async function postGit(params: Record<string, string>, body: object): Promise<any> {
+  const query = new URLSearchParams(params).toString()
+  const response = await fetch('/dsh-enhance/git?' + query, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
+  return data
+}
+
+/** A working-tree change carries both porcelain columns; a commit does not. */
+type GitFile = GitChange & { index?: string; worktree?: string }
+
+type FileGroup = 'staged' | 'unstaged' | 'untracked' | 'single'
+
+/** The letter to show for a row in its own column. */
+function groupCode(change: GitFile, group: FileGroup): string {
+  if (group === 'staged') return change.index ?? change.status
+  if (group === 'untracked') return '?'
+  if (group === 'unstaged') return change.worktree ?? change.status
+  return change.status
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/** Local calendar day, as the card's date line. */
+function day(iso: string): string {
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return ''
+  const date = new Date(time)
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+}
+
+/** Local date and minute, as the header's meta line. */
+function stamp(iso: string): string {
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return ''
+  const date = new Date(time)
+  return day(iso) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+}
+
+function CopyIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  },
+  h('rect', { width: 14, height: 14, x: 8, y: 8, rx: 2, ry: 2 }),
+  h('path', { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' }))
+}
+
+function MergeIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  },
+  h('circle', { cx: 18, cy: 18, r: 3 }),
+  h('circle', { cx: 6, cy: 6, r: 3 }),
+  h('path', { d: 'M6 21V9a9 9 0 0 0 9 9' }))
+}
+
+function BranchIcon({ size = 12 }: { size?: number }) {
+  return h('svg', {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  }, h('path', { d: 'M6 3v12M6 21a3 3 0 1 0 0 -6a3 3 0 0 0 0 6M18 9a3 3 0 1 0 0 -6a3 3 0 0 0 0 6M6 15a9 9 0 0 0 9 -9' }))
+}
+
+function PlusIcon({ size = 12 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2.4, strokeLinecap: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M12 5v14M5 12h14' }))
+}
+
+function MinusIcon({ size = 12 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2.4, strokeLinecap: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M5 12h14' }))
+}
+
+function CheckIcon({ size = 12 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'm5 12 4 4 10-10' }))
+}
+
+function UndoIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M9 14 4 9l5-5' }), h('path', { d: 'M4 9h10a6 6 0 0 1 0 12h-3' }))
+}
+
+function FolderIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z' }))
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return h('svg', {
+    width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    className: 'dsh-git-chevron' + (open ? ' is-open' : ''), 'aria-hidden': true,
+  }, h('path', { d: 'm9 6 6 6-6 6' }))
+}
+
+function FlatIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M4 6h16M4 12h16M4 18h16' }))
+}
+
+function TreeViewIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  }, h('path', { d: 'M4 6h16M4 6v12M8 12h12M8 12v6M12 18h8' }))
+}
+
+function statusLabel(status: string, t: Translate): string {
+  const key = 'git.status.' + status
+  return t(key)
+}
+
+/** Split a repo path into its directory (muted) and name. */
+function pathParts(path: string): { dir: string; name: string } {
+  const cut = path.lastIndexOf('/')
+  return cut === -1 ? { dir: '', name: path } : { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) }
+}
+
+function countText(change: GitChange): string {
+  if (change.additions == null && change.deletions == null) return ''
+  return `+${change.additions ?? 0}\u2009\u2212${change.deletions ?? 0}`
+}
+
+const GIT_CSS = `
+.dsh-git-split {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  text-align: left;
+  background: var(--dsw-alias-bg-layer-1);
+  container-type: inline-size;
+}
+.dsh-git-code {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 58%;
+  min-width: 420px;
+  min-height: 0;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-git-history {
+  flex: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-git-history-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px 2px;
+}
+.dsh-git-history-title { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.dsh-git-history-subject {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-git-history-meta {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-git-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.dsh-git-head-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-git-history-rail { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: 0 6px; }
+.dsh-git-history-track { position: relative; display: flex; align-items: stretch; min-height: 104px; }
+.dsh-git-history-graph { position: absolute; top: 0; left: 0; pointer-events: none; }
+.dsh-git-history-graph path {
+  fill: none;
+  stroke: var(--dsh-lane, var(--dsw-alias-state-success-primary));
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+.dsh-git-history-graph path.is-lane-0, .dsh-git-card-dot.is-lane-0 { --dsh-lane: var(--dsw-alias-state-success-primary); }
+.dsh-git-history-graph path.is-lane-1, .dsh-git-card-dot.is-lane-1 { --dsh-lane: var(--dsw-alias-state-business-primary); }
+.dsh-git-history-graph path.is-lane-2, .dsh-git-card-dot.is-lane-2 { --dsh-lane: var(--dsw-alias-state-warn-primary); }
+.dsh-git-history-graph path.is-lane-3, .dsh-git-card-dot.is-lane-3 { --dsh-lane: var(--dsw-alias-state-done-primary); }
+.dsh-git-history-graph path.is-lane-4, .dsh-git-card-dot.is-lane-4 { --dsh-lane: var(--dsw-alias-state-idle-primary); }
+.dsh-git-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 248px;
+  width: 248px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.dsh-git-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 12px 10px;
+  border-radius: 6px;
+}
+.dsh-git-card:hover .dsh-git-card-body { background: var(--dsw-alias-bg-layer-2); }
+.dsh-git-card:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-card.is-active .dsh-git-card-body { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-card-dot {
+  position: absolute;
+  top: 0;
+  left: 14px;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border: 2px solid var(--dsh-lane, var(--dsw-alias-state-success-primary));
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-1);
+  transform: translate(-50%, -50%);
+  opacity: 0.8;
+}
+/* A merge commit carries extra weight, so its node is a touch wider. */
+.dsh-git-card-dot.is-merge { width: 12px; height: 12px; border-width: 2.5px; }
+.dsh-git-card-dot.is-active {
+  opacity: 1;
+  background: var(--dsh-lane, var(--dsw-alias-state-success-primary));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsh-lane, var(--dsw-alias-state-success-primary)) 24%, transparent);
+}
+.dsh-git-card-dot.is-worktree {
+  border-style: dashed;
+  border-color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  opacity: 1;
+}
+.dsh-git-card-dot.is-worktree.is-active {
+  border-color: var(--dsw-alias-state-success-primary);
+  background: transparent;
+  box-shadow: none;
+}
+.dsh-git-card-subject {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.dsh-git-card-meta {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-git-card-date {
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-git-card-refs { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.dsh-git-ref {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 14px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-git-ref.is-head {
+  border-color: transparent;
+  background: var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+.dsh-git-ref.is-branch { color: var(--dsw-alias-state-success-primary); }
+.dsh-git-ref.is-remote { color: var(--dsw-alias-state-business-primary); }
+.dsh-git-ref.is-tag { color: var(--dsw-alias-state-warn-primary); }
+.dsh-git-history-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 2px 14px 12px; }
+.dsh-git-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dsh-git-action.is-ghost {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-git-action.is-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-action.is-primary {
+  border: 1px solid transparent;
+  background: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+.dsh-git-action.is-primary:hover:not(:disabled) { opacity: 0.9; }
+.dsh-git-action:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsh-git-action:disabled { opacity: 0.45; cursor: default; }
+.dsh-git-merge-select {
+  height: 28px;
+  max-width: 180px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.dsh-git-merge-select:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-merge-select:disabled { opacity: 0.45; cursor: default; }
+.dsh-git-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dsh-git-notice.is-ok { color: var(--dsw-alias-state-success-primary); }
+.dsh-git-notice.is-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-git-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.dsh-git-icon-button:hover { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); }
+.dsh-git-icon-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-icon-button:disabled { opacity: 0.4; cursor: default; }
+.dsh-git-changes-head .dsh-git-icon-button { width: 24px; height: 24px; margin-left: 0; font-size: 13px; }
+
+.dsh-git-body { display: flex; flex: 1; min-height: 0; }
+.dsh-git-changes {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+}
+.dsh-git-resize {
+  flex: none;
+  width: 5px;
+  margin-left: -3px;
+  cursor: col-resize;
+  background: transparent;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  touch-action: none;
+}
+.dsh-git-resize:hover,
+.dsh-git-resize:focus-visible {
+  border-right-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  outline: none;
+}
+.dsh-git-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  flex: none;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dsh-git-changes-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.dsh-git-file-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.dsh-git-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 2px 0;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dsh-git-section.is-staged {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-state-success-primary);
+}
+.dsh-git-section.is-unstaged {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-git-section.is-untracked {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-git-section .dsh-git-changes-count { margin-left: auto; }
+.dsh-git-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 26px;
+  padding-right: 8px;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+}
+.dsh-git-dir-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-git-dir-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-dir-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-git-dir-count { flex: none; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dsh-git-dir-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  opacity: 0.65;
+}
+.dsh-git-dir-row:hover .dsh-git-dir-action,
+.dsh-git-dir-action:focus-visible { opacity: 1; }
+.dsh-git-dir-action:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dsh-git-dir-action:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-dir-action:disabled { opacity: 0.4; cursor: default; }
+.dsh-git-chevron { flex: none; transition: transform 120ms var(--ds-ease-in-out); }
+.dsh-git-chevron.is-open { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .dsh-git-chevron { transition: none; } }
+.dsh-git-view-toggle { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.dsh-git-view-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-git-view-button:hover { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); }
+.dsh-git-view-button.is-active {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 0 -2px 0 var(--dsw-alias-state-success-primary);
+}
+.dsh-git-view-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 2px 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.dsh-git-file-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-git-file-row.is-picked {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-git-file-row.is-selected {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 2px 0 0 var(--dsw-alias-state-success-primary);
+}
+.dsh-git-file-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-file-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.65;
+}
+.dsh-git-file-row:hover .dsh-git-file-action,
+.dsh-git-file-action:focus-visible { opacity: 1; }
+.dsh-git-file-action:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dsh-git-file-action:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-file-action:disabled { opacity: 0.4; cursor: default; }
+.dsh-git-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
+  text-align: center;
+}
+.dsh-git-status.is-M { color: var(--dsw-alias-state-warn-primary); }
+.dsh-git-status.is-A, .dsh-git-status.is-\\? { color: var(--dsw-alias-state-success-primary); }
+.dsh-git-status.is-D { color: var(--dsw-alias-state-error-primary, #f07178); }
+.dsh-git-status.is-R, .dsh-git-status.is-C { color: var(--dsw-alias-state-business-primary); }
+.dsh-git-status.is-U { color: var(--dsw-alias-state-warn-primary); }
+.dsh-git-status.is-T { color: var(--dsw-alias-state-idle-primary); }
+.dsh-git-status svg { display: block; }
+.dsh-git-staged-mark { display: inline-flex; flex: none; color: var(--dsw-alias-state-success-primary); }
+.dsh-git-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-git-file-dir { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dsh-git-counts { flex: none; font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+
+.dsh-git-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+}
+.dsh-git-bulk-count {
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.dsh-git-bulk-button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dsh-git-bulk-button.is-add { background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-inverted); }
+.dsh-git-bulk-button.is-reset { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.dsh-git-bulk-button:hover { opacity: 0.9; }
+.dsh-git-bulk-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsh-git-bulk-button:disabled { opacity: 0.45; cursor: default; }
+.dsh-git-bulk-clear {
+  flex: none;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-git-bulk-clear:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dsh-git-bulk-clear:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+
+.dsh-git-commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-git-quick { display: flex; align-items: center; gap: 12px; flex: none; }
+.dsh-git-quick-button {
+  height: 20px;
+  padding: 0 2px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dsh-git-quick-button.is-add { color: var(--dsw-alias-state-success-primary); }
+.dsh-git-quick-button:hover { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); }
+.dsh-git-quick-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-quick-button:disabled { opacity: 0.4; cursor: default; }
+.dsh-git-commit-row { display: flex; align-items: center; gap: 6px; }
+.dsh-git-commit-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-git-commit-input::placeholder { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dsh-git-commit-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.dsh-git-primary-button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dsh-git-primary-button:hover:not(:disabled) { opacity: 0.9; }
+.dsh-git-primary-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsh-git-primary-button:disabled { opacity: 0.5; cursor: default; }
+
+.dsh-git-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.dsh-git-content-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  flex: none;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-git-content-status { width: auto; flex: none; padding: 0 6px; text-transform: uppercase; letter-spacing: 0.06em; }
+.dsh-git-content-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-git-mode { display: flex; align-items: center; gap: 2px; flex: none; }
+.dsh-git-mode-button {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-git-mode-button:hover { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); }
+.dsh-git-mode-button.is-active {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 0 -2px 0 var(--dsw-alias-state-success-primary);
+}
+.dsh-git-mode-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dsh-git-edit-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.dsh-git-edit-button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-git-edit-button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-edit-button.is-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+  font-weight: 600;
+}
+.dsh-git-edit-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+.dsh-git-edit-button:disabled { opacity: 0.5; cursor: default; }
+
+.dsh-git-diff { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 12px; line-height: 18px; }
+.dsh-git-diff-row {
+  flex: none;
+  display: grid;
+  grid-template-columns: 48px 48px 16px minmax(0, 1fr);
+  min-width: min-content;
+  white-space: pre;
+  text-align: left;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-git-diff-row.is-add {
+  background: var(--dsw-alias-file-diff-added-bg);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-file-diff-added-marker);
+}
+.dsh-git-diff-row.is-del {
+  background: var(--dsw-alias-file-diff-deleted-bg);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-file-diff-deleted-marker);
+}
+.dsh-git-diff-row.is-meta, .dsh-git-diff-row.is-hunk { display: block; width: max-content; min-width: 100%; box-sizing: border-box; padding: 0 10px; }
+.dsh-git-diff-row.is-meta { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
+.dsh-git-diff-row.is-hunk {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-git-line-no {
+  padding: 0 6px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.dsh-git-line-sign { color: var(--dsw-alias-label-secondary); text-align: center; user-select: none; }
+.dsh-git-line-text { padding-right: 12px; }
+.dsh-git-diff-row.is-add .dsh-git-line-sign { color: var(--dsw-alias-file-diff-added-marker); }
+.dsh-git-diff-row.is-del .dsh-git-line-sign { color: var(--dsw-alias-file-diff-deleted-marker); }
+.dsh-git-edit {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code, 'Hack Nerd Font Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+.dsh-git-edit:focus-visible { box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary); }
+.dsh-git-shiki { flex: 1; min-height: 0; overflow: auto; text-align: left; }
+.dsh-git-shiki pre {
+  margin: 0;
+  padding: 10px 0;
+  overflow: visible;
+  background: transparent !important;
+  font-family: var(--ds-font-family-code, 'Hack Nerd Font Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  tab-size: 2;
+}
+.dsh-git-shiki code { display: block; counter-reset: line; }
+.dsh-git-shiki .line::before {
+  content: counter(line);
+  counter-increment: line;
+  display: inline-block;
+  width: 44px;
+  padding-right: 10px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  text-align: right;
+  user-select: none;
+}
+.dsh-git-pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code, 'Hack Nerd Font Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  tab-size: 2;
+  white-space: pre;
+}
+.dsh-git-note {
+  flex: none;
+  padding: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+}
+.dsh-git-note.dsh-git-error { color: var(--dsw-alias-state-error-primary, #f07178); }
+
+.dsh-git-split-resize {
+  flex: none;
+  width: 7px;
+  margin-left: -4px;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+.dsh-git-split-resize:hover,
+.dsh-git-split-resize:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  outline: none;
+}
+.dsh-git-chat { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.dsh-git-chat > * { flex: 1; min-width: 0; min-height: 0; }
+/* The chat needs the room; below this the code pane steps out of the way. */
+@container (max-width: 900px) {
+  .dsh-git-code { display: none; }
+  .dsh-git-split-resize { display: none; }
+}
+`
+
+/** Force the Chat view: the split's right pane is the AI chat, not Flow. */
+function ChatOnlyConversation(props: { renderSlot: (name: string, owner: object) => React.ReactNode }): React.ReactNode {
+  return props.renderSlot('conversation.session', { view: 'chat' })
+}
+
+/**
+ * Render the Git split for one Session.
+ * @param props - slot props: translator, session binding, selector hooks, factory renderer.
+ * @returns the split workbench, or the chat alone while the repo check runs.
+ */
+export function GitSplit({
+  t, sessionId, useSession, useSessions, useConversation, renderFactorySlot, toggleSidebar,
+}: GitSplitProps) {
+  const useSessionHook = typeof useSession === 'function' ? useSession : useAbsent
+  const useSessionsHook = typeof useSessions === 'function' ? useSessions : useAbsent
+  const useConversationHook = typeof useConversation === 'function' ? useConversation : useAbsent
+
+  const session = useSessionHook((value: any) => value)
+  const conversation = useConversationHook((value: any) => value)
+  const summaryBlank = useSessionsHook((state: any) => sessionId === undefined ? undefined : state?.byId?.[sessionId]?.blank)
+  const cwd = useSessionsHook((state: any) => sessionId === undefined ? undefined : state?.byId?.[sessionId]?.cwd)
+
+  const shellPhase = phaseOf(session, conversation)
+  const openState = session?.openState
+  // Same settling exemption as the shipped main panel: a known-blank Session
+  // can only land on the hero, so hold the composer instead of flashing it.
+  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading' && summaryBlank !== true
+  const hero = sessionId === undefined || (shellPhase === 'blank' && (openState === 'open' || summaryBlank === true))
+  const phase = settling ? 'settling' : hero ? 'hero' : 'active'
+
+  const [repo, setRepo] = React.useState<RepoInfo | null | undefined>(undefined)
+  const [revision, setRevision] = React.useState<'current' | string>('current')
+  const [files, setFiles] = React.useState<GitFile[] | null>(null)
+  const [selected, setSelected] = React.useState<string | null>(null)
+  const [mode, setMode] = React.useState<'changes' | 'file'>('changes')
+  const [diff, setDiff] = React.useState<{ text: string; truncated?: boolean; error?: string } | null>(null)
+  const [file, setFile] = React.useState<FileInfo | null>(null)
+  const [loading, setLoading] = React.useState(false)
+  const [version, setVersion] = React.useState(0)
+  const [message, setMessage] = React.useState('')
+  const [busy, setBusy] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [viewMode, setViewMode] = React.useState<'flat' | 'tree'>('flat')
+  const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set())
+  const [mergeTarget, setMergeTarget] = React.useState('')
+  const [editing, setEditing] = React.useState(false)
+  const [draft, setDraft] = React.useState('')
+  const [editMtime, setEditMtime] = React.useState<number | undefined>(undefined)
+  const [fileHtml, setFileHtml] = React.useState<string | null>(null)
+  const [diffTokens, setDiffTokens] = React.useState<{ old: HighToken[][]; next: HighToken[][] } | null>(null)
+  const [changesWidth, setChangesWidth] = React.useState(264)
+  const drag = React.useRef<{ x: number; width: number } | null>(null)
+  const [splitWidth, setSplitWidth] = React.useState(58)
+  const splitDrag = React.useRef<{ x: number; percent: number; width: number } | null>(null)
+  const railRef = React.useRef<HTMLDivElement | null>(null)
+  const fileKeyRef = React.useRef('')
+  // Multi-select: `picked` holds `group:path` keys, `anchor` is the Shift base.
+  const [picked, setPicked] = React.useState<Set<string>>(() => new Set())
+  const anchorRef = React.useRef<string | null>(null)
+  const visibleRef = React.useRef<Array<{ key: string; group: FileGroup; path: string }>>([])
+
+  const repoCwd = typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+
+  // A different folder starts a clean pane; a refresh keeps the current one.
+  React.useEffect(() => {
+    setRepo(undefined)
+    setRevision('current')
+    setSelected(null)
+    setMessage('')
+    setNotice(null)
+    setMergeTarget('')
+    setPicked(new Set())
+    anchorRef.current = null
+  }, [repoCwd])
+
+  React.useEffect(() => {
+    if (repoCwd === undefined) {
+      setRepo(null)
+      return () => {}
+    }
+    let live = true
+    void fetchGit({ op: 'repo', cwd: repoCwd })
+      .then((data) => {
+        if (!live) return
+        if (typeof data.root !== 'string') {
+          setRepo(null)
+          return
+        }
+        setRepo({
+          root: data.root,
+          name: String(data.name ?? ''),
+          branch: String(data.branch ?? ''),
+          head: typeof data.head === 'string' ? data.head : '',
+          commits: Array.isArray(data.commits) ? data.commits : [],
+        })
+      })
+      .catch(() => { if (live) setRepo(null) })
+    return () => { live = false }
+  }, [repoCwd, version])
+
+  // Poll while visible so the pane matches the filesystem without a click.
+  // shortcut: 3 s polling, replace with fs.watch/SSE if latency or load matters.
+  React.useEffect(() => {
+    if (repoCwd === undefined) return () => {}
+    const tick = (): void => {
+      if (document.visibilityState === 'visible') setVersion((value) => value + 1)
+    }
+    const timer = window.setInterval(tick, AUTO_REFRESH_MS)
+    window.addEventListener('focus', tick)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', tick)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [repoCwd])
+
+  // Oldest commit sits on the left, so open at the newest end where HEAD and the
+  // working tree live.
+  React.useEffect(() => {
+    const rail = railRef.current
+    if (rail !== null) rail.scrollLeft = rail.scrollWidth
+  }, [repo?.root, repo?.commits.length])
+
+  React.useEffect(() => {
+    if (repoCwd === undefined || repo === null || repo === undefined) {
+      fileKeyRef.current = ''
+      setFiles(null)
+      return () => {}
+    }
+    let live = true
+    const key = repo.root + '|' + revision
+    const fresh = fileKeyRef.current !== key
+    if (fresh) {
+      fileKeyRef.current = key
+      setFiles(null)
+      setDiff(null)
+      setFile(null)
+    }
+    setLoading(true)
+    void fetchGit({ op: 'changes', cwd: repoCwd, rev: revision })
+      .then((data) => {
+        if (!live) return
+        const list: GitFile[] = Array.isArray(data.files) ? data.files : []
+        setFiles(list)
+        const first = list.find((change) => change.status !== 'D') ?? list[0]
+        setSelected((current) => list.some((entry) => entry.path === current)
+          ? current
+          : first?.path ?? null)
+        if (fresh && first !== undefined && first.status === '?') setMode('file')
+      })
+      .catch(() => { if (live) setFiles([]) })
+      .finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [repo?.root, repoCwd, revision, version])
+
+  React.useEffect(() => {
+    if (repoCwd === undefined || selected === null) {
+      setDiff(null)
+      setFile(null)
+      return () => {}
+    }
+    let live = true
+    if (mode === 'file') {
+      setDiff(null)
+      void fetchGit({ op: 'file', cwd: repoCwd, rev: revision, path: selected })
+        .then((data) => { if (live) setFile(data) })
+        .catch((error) => { if (live) setFile({ error: error instanceof Error ? error.message : String(error) }) })
+      return () => { live = false }
+    }
+    setFile(null)
+    void fetchGit({ op: 'diff', cwd: repoCwd, rev: revision, path: selected })
+      .then((data) => { if (live) setDiff({ text: String(data.diff ?? ''), truncated: data.truncated === true }) })
+      .catch((error) => { if (live) setDiff({ text: '', error: error instanceof Error ? error.message : String(error) }) })
+    return () => { live = false }
+  }, [repoCwd, revision, selected, mode, version])
+
+  // Highlight the selected file and diff after their text arrives. The string
+  // deps keep the 3 s auto-refresh from re-tokenizing unchanged content.
+  React.useEffect(() => {
+    setFileHtml(null)
+    if (file === null || file.content === undefined || selected === null) return () => {}
+    if ((file.size ?? file.content.length) > HIGHLIGHT_MAX) return () => {}
+    let live = true
+    void highlightHtml(file.content, selected)
+      .then((html) => { if (live) setFileHtml(html) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [file?.content, selected])
+
+  React.useEffect(() => {
+    setDiffTokens(null)
+    if (diff === null || diff.text.trim() === '' || selected === null) return () => {}
+    const sides = diffSides(parseUnifiedDiff(diff.text).slice(0, DIFF_ROW_LIMIT))
+    if (sides.old.lines.length === 0 && sides.next.lines.length === 0) return () => {}
+    let live = true
+    void Promise.all([
+      sides.old.lines.length === 0 ? Promise.resolve(null) : highlightLines(sides.old.lines.join('\n'), selected),
+      sides.next.lines.length === 0 ? Promise.resolve(null) : highlightLines(sides.next.lines.join('\n'), selected),
+    ]).then(([old, next]) => {
+      if (!live || (old === null && next === null)) return
+      setDiffTokens({ old: old ?? [], next: next ?? [] })
+    }).catch(() => {})
+    return () => { live = false }
+  }, [diff?.text, selected])
+
+  // A new revision or file starts a clean buffer; the click handlers warn first.
+  React.useEffect(() => {
+    setEditing(false)
+    setDraft('')
+    setEditMtime(undefined)
+  }, [selected, revision])
+
+  const discardEdits = (): boolean => {
+    if (!editing) return true
+    if (file !== null && draft === (file.content ?? '')) return true
+    return window.confirm(t('git.discardEdits'))
+  }
+
+  const selectRevision = (next: 'current' | string): void => {
+    if (next === revision) return
+    if (!discardEdits()) return
+
+    if (next === revision) return
+    setRevision(next)
+    setSelected(null)
+    setDiff(null)
+    setFile(null)
+    setPicked(new Set())
+    anchorRef.current = null
+  }
+
+  const refresh = (): void => { setVersion((value) => value + 1) }
+
+  /** Run one working-tree action, then reload the pane from Git. */
+  const write = (op: string, body: object): void => {
+    if (repoCwd === undefined || busy !== null) return
+    setBusy(op)
+    setNotice(null)
+    void postGit({ op, cwd: repoCwd }, body)
+      .then((data) => {
+        if (op === 'commit') {
+          setMessage('')
+          setNotice({ kind: 'ok', text: t('git.committed', { hash: String(data.hash ?? '') }) })
+        }
+        if (op === 'push') setNotice({ kind: 'ok', text: String(data.message ?? '') || t('git.pushed') })
+        if (op === 'merge') {
+          setNotice({ kind: 'ok', text: String(data.message ?? '') || t('git.merged', { ref: String(data.ref ?? '') }) })
+        }
+        if (op === 'write') {
+          setEditing(false)
+          setDraft('')
+          setEditMtime(undefined)
+          setNotice({ kind: 'ok', text: t('git.saved') })
+        }
+        setVersion((value) => value + 1)
+      })
+      .catch((error) => setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) }))
+      .finally(() => setBusy(null))
+  }
+
+  const startEdit = (): void => {
+    if (file === null || file.content === undefined) return
+    setDraft(file.content)
+    setEditMtime(file.mtime)
+    setMode('file')
+    setEditing(true)
+  }
+
+  const cancelEdit = (): void => {
+    setEditing(false)
+    setDraft('')
+    setEditMtime(undefined)
+  }
+
+  const saveEdit = (): void => {
+    if (selected === null || file === null || !editing) return
+    write('write', {
+      path: selected,
+      content: draft,
+      ...(editMtime === undefined ? {} : { mtime: editMtime }),
+    })
+  }
+
+  const commit = (): void => {
+    const text = message.trim()
+    if (text === '') {
+      setNotice({ kind: 'error', text: t('git.commitEmpty') })
+      return
+    }
+    write('commit', { message: text })
+  }
+
+  const tokenStyle = (token: HighToken): React.CSSProperties => ({
+    ...(token.color === undefined ? {} : { color: token.color }),
+    ...(token.fontStyle === undefined ? {} : {
+      fontStyle: (token.fontStyle & 1) !== 0 ? 'italic' : undefined,
+      fontWeight: (token.fontStyle & 2) !== 0 ? 700 : undefined,
+      textDecoration: (token.fontStyle & 4) !== 0 ? 'underline' : undefined,
+    }),
+  })
+
+  const tokenNodes = (tokens: HighToken[], key: string): React.ReactNode[] =>
+    tokens.map((token, index) => h('span', { key: key + ':' + index, style: tokenStyle(token) }, token.text))
+
+  const renderDiff = (): React.ReactNode => {
+    if (diff === null) return h('div', { className: 'dsh-git-note' }, t('git.loading'))
+    if (diff.error !== undefined) return h('div', { className: 'dsh-git-note dsh-git-error' }, diff.error)
+    if (diff.text.trim() === '') return h('div', { className: 'dsh-git-note' }, t('git.noDiff'))
+    const rows = parseUnifiedDiff(diff.text)
+    const shown = rows.slice(0, DIFF_ROW_LIMIT)
+    const sides = diffTokens === null ? null : diffSides(shown)
+    const nodes = shown.map((row: DiffRow, index: number) => {
+      if (row.kind === 'meta' || row.kind === 'hunk') {
+        return h('div', { key: index, className: 'dsh-git-diff-row is-' + row.kind }, row.text)
+      }
+      const sign = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '
+      const side = row.kind === 'del' ? 'old' : 'next'
+      const lineIndex = sides === null ? undefined : sides[side].rowLine.get(index)
+      const tokens = lineIndex === undefined || diffTokens === null ? undefined : diffTokens[side][lineIndex]
+      return h('div', { key: index, className: 'dsh-git-diff-row is-' + row.kind },
+        h('span', { className: 'dsh-git-line-no' }, row.oldNo ?? ''),
+        h('span', { className: 'dsh-git-line-no' }, row.newNo ?? ''),
+        h('span', { className: 'dsh-git-line-sign' }, sign),
+        h('span', { className: 'dsh-git-line-text' },
+          tokens === undefined ? row.text : tokenNodes(tokens, String(index))))
+    })
+    return h(React.Fragment, null,
+      nodes,
+      diff.truncated === true || rows.length > DIFF_ROW_LIMIT
+        ? h('div', { className: 'dsh-git-note' }, t('git.truncated'))
+        : null)
+  }
+
+  const renderFile = (): React.ReactNode => {
+    if (file === null) return h('div', { className: 'dsh-git-note' }, t('git.loading'))
+    if (file.error !== undefined) return h('div', { className: 'dsh-git-note dsh-git-error' }, file.error)
+    if (file.binary === true) return h('div', { className: 'dsh-git-note' }, t('git.binary'))
+    if (file.tooLarge === true) return h('div', { className: 'dsh-git-note' }, t('git.tooLarge'))
+    if (editing) {
+      return h('textarea', {
+        className: 'dsh-git-edit',
+        value: draft,
+        spellCheck: false,
+        autoCapitalize: 'off',
+        autoCorrect: 'off',
+        'aria-label': selected ?? '',
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
+        onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+            event.preventDefault()
+            saveEdit()
+            return
+          }
+          if (event.key === 'Escape') cancelEdit()
+        },
+      })
+    }
+    if (fileHtml !== null) {
+      return h('div', { className: 'dsh-git-shiki', tabIndex: 0, 'aria-label': selected ?? '' },
+        h('div', { dangerouslySetInnerHTML: { __html: fileHtml } }))
+    }
+    return h('pre', { className: 'dsh-git-pre', tabIndex: 0, 'aria-label': selected ?? '' }, file.content ?? '')
+  }
+
+  const chat = typeof renderFactorySlot === 'function'
+    // Embedded: the split pane is not the Conversation root, so only the embedded
+    // body variant applies the active-phase composer seat (sticky at the floor).
+    ? renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, {
+        slots: { views: ChatOnlyConversation },
+      })
+    : null
+
+  const commits = repo?.commits ?? []
+  const headHash = repo?.head ?? ''
+  const change = files?.find((entry) => entry.path === selected) ?? null
+  const current = revision === 'current'
+  const activeCommit = current ? null : commits.find((commit) => commit.hash === revision) ?? null
+  // Lanes stay `buildGraph`'s; the display runs oldest first, left to right.
+  const historyCommits = commits.slice(0, HISTORY_LIMIT)
+  const graph = buildGraph(historyCommits.map((entry) => ({ hash: entry.hash, parents: entry.parents ?? [] })))
+  const laneByHash = new Map(graph.nodes.map((node) => [node.hash, node.lane]))
+  const ordered = [...historyCommits].reverse()
+  const dots = new Map(ordered.map((commit, index) => [commit.hash, {
+    x: index * HISTORY_COL + HISTORY_DOT,
+    y: HISTORY_TOP + (laneByHash.get(commit.hash) ?? 0) * HISTORY_LANE,
+  }]))
+  const graphHeight = HISTORY_TOP + Math.max(0, graph.lanes - 1) * HISTORY_LANE + 12
+  const graphWidth = Math.max((ordered.length + 1) * HISTORY_COL, 1)
+  const edgePaths: Array<{ d: string; lane: number }> = []
+  for (const edge of graph.edges) {
+    const child = historyCommits[edge.fromRow]
+    const parent = historyCommits[edge.toRow]
+    const from = parent === undefined ? undefined : dots.get(parent.hash)
+    const to = child === undefined ? undefined : dots.get(child.hash)
+    if (from === undefined || to === undefined) continue
+    const mid = (from.x + to.x) / 2
+    edgePaths.push({
+      lane: edge.toLane,
+      d: 'M ' + from.x + ' ' + from.y + ' C ' + mid + ' ' + from.y + ', ' + mid + ' ' + to.y + ', ' + to.x + ' ' + to.y,
+    })
+  }
+  const oldest = ordered[0]
+  const oldestDot = oldest === undefined ? undefined : dots.get(oldest.hash)
+  const oldestParent = oldest?.parents?.[0]
+  if (oldestDot !== undefined && (oldestParent === undefined || !dots.has(oldestParent))) {
+    edgePaths.push({ lane: laneByHash.get(oldest.hash) ?? 0, d: 'M 0 ' + oldestDot.y + ' L ' + oldestDot.x + ' ' + oldestDot.y })
+  }
+  // Every ref a merge can name, minus the branch already checked out.
+  const mergeRefs = [...new Set(commits.flatMap((entry) =>
+    (entry.refs ?? []).filter((ref) => ref.name !== repo?.branch).map((ref) => ref.name)))]
+  const stagedFiles = files === null || !current
+    ? []
+    : files.filter((entry) => entry.index !== undefined && entry.index !== ' ' && entry.index !== '?')
+  const unstagedFiles = files === null
+    ? []
+    : current
+      ? files.filter((entry) => entry.index !== '?' && entry.worktree !== undefined && entry.worktree !== ' ')
+      : files
+  const untrackedFiles = files === null || !current
+    ? []
+    : files.filter((entry) => entry.index === '?')
+
+  const rowKey = (group: FileGroup, path: string): string => group + ':' + path
+  const knownKeys = new Set<string>([
+    ...stagedFiles.map((entry) => rowKey('staged', entry.path)),
+    ...unstagedFiles.map((entry) => rowKey('unstaged', entry.path)),
+    ...untrackedFiles.map((entry) => rowKey('untracked', entry.path)),
+    ...(!current && files !== null ? files.map((entry) => rowKey('single', entry.path)) : []),
+  ])
+  const activePicked = new Set([...picked].filter((key) => knownKeys.has(key)))
+  const pickedPaths = (group: FileGroup): string[] => [...activePicked]
+    .filter((key) => key.startsWith(group + ':'))
+    .map((key) => key.slice(group.length + 1))
+  const addPicked = [...pickedPaths('unstaged'), ...pickedPaths('untracked')]
+  const resetPicked = pickedPaths('staged')
+  const visibleRows: Array<{ key: string; group: FileGroup; path: string }> = []
+  visibleRef.current = visibleRows
+
+  const clearPicked = (): void => {
+    setPicked(new Set())
+    anchorRef.current = null
+  }
+
+  const copyHash = (): void => {
+    if (activeCommit === null) return
+    if (navigator.clipboard === undefined) {
+      setNotice({ kind: 'error', text: t('git.copyFailed') })
+      return
+    }
+    void navigator.clipboard.writeText(activeCommit.hash)
+      .then(() => setNotice({ kind: 'ok', text: t('git.copied') }))
+      .catch((error) => setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) }))
+  }
+
+  const history = repo === null || repo === undefined
+    ? null
+    : h('div', { className: 'dsh-git-history', role: 'group', 'aria-label': t('git.history') },
+        h('div', { className: 'dsh-git-history-head' },
+          h('div', { className: 'dsh-git-history-title' },
+            h('span', {
+              className: 'dsh-git-history-subject',
+              title: activeCommit?.subject ?? t('git.current'),
+            }, activeCommit?.subject ?? t('git.current')),
+            h('span', { className: 'dsh-git-history-meta' },
+              activeCommit === null
+                ? t('git.uncommitted')
+                : activeCommit.short + ' · ' + activeCommit.author + ' · ' + stamp(activeCommit.date))),
+          h('div', { className: 'dsh-git-head-actions' },
+            h('span', { className: 'dsh-git-head-branch', title: repo.branch },
+              h(BranchIcon, { size: 12 }),
+              repo.branch === '' ? 'HEAD' : repo.branch),
+            typeof toggleSidebar === 'function'
+              ? h('button', {
+                  type: 'button',
+                  className: 'dsh-git-icon-button',
+                  title: t('git.sidebar'),
+                  'aria-label': t('git.sidebar'),
+                  onClick: () => toggleSidebar(),
+                }, '▤')
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'dsh-git-icon-button',
+              title: repo.branch === '' ? t('git.push') : t('git.push') + ' ' + repo.branch,
+              'aria-label': t('git.push'),
+              disabled: busy !== null,
+              onClick: () => write('push', {}),
+            }, '↑'),
+            h('button', {
+              type: 'button',
+              className: 'dsh-git-icon-button',
+              title: t('git.refresh'),
+              'aria-label': t('git.refresh'),
+              disabled: busy !== null,
+              onClick: refresh,
+            }, '↻'))),
+        h('div', { className: 'dsh-git-history-rail', ref: railRef },
+          h('div', { className: 'dsh-git-history-track', style: { width: graphWidth } },
+            edgePaths.length === 0 ? null : h('svg', {
+              className: 'dsh-git-history-graph',
+              width: graphWidth,
+              height: graphHeight,
+              'aria-hidden': true,
+            }, edgePaths.map((edge, index) => h('path', {
+              key: index,
+              className: 'is-lane-' + edge.lane,
+              d: edge.d,
+            }))),
+            ordered.map((commit) => {
+              const dot = dots.get(commit.hash)
+              const active = revision === commit.hash
+              const refs = commit.refs ?? []
+              const lane = laneByHash.get(commit.hash) ?? 0
+              const mergeNode = (commit.parents?.length ?? 0) > 1
+              const isHead = headHash !== '' && commit.hash === headHash
+              return h('button', {
+                key: commit.hash,
+                type: 'button',
+                className: 'dsh-git-card' + (active ? ' is-active' : ''),
+                style: { paddingTop: graphHeight + 4 },
+                'aria-pressed': active,
+                title: commit.subject + ' — ' + commit.author,
+                onClick: () => selectRevision(commit.hash),
+              },
+              dot === undefined ? null : h('span', {
+                className: 'dsh-git-card-dot is-lane-' + lane + (mergeNode ? ' is-merge' : '') + (active ? ' is-active' : ''),
+                style: { top: dot.y },
+                'aria-hidden': true,
+              }),
+              h('span', { className: 'dsh-git-card-body' },
+                h('span', { className: 'dsh-git-card-subject' }, commit.subject),
+                h('span', { className: 'dsh-git-card-meta' }, commit.short + ' · ' + commit.author),
+                h('span', { className: 'dsh-git-card-date' }, day(commit.date)),
+                isHead || refs.length > 0
+                  ? h('span', { className: 'dsh-git-card-refs' },
+                      isHead ? h('span', { key: 'head', className: 'dsh-git-ref is-head' }, 'HEAD') : null,
+                      refs.map((ref) => h('span', {
+                        key: ref.kind + ':' + ref.name,
+                        className: 'dsh-git-ref is-' + ref.kind,
+                        title: ref.kind,
+                      }, ref.name)))
+                  : null))
+            }),
+            h('button', {
+              type: 'button',
+              className: 'dsh-git-card is-worktree' + (current ? ' is-active' : ''),
+              style: { paddingTop: graphHeight + 4 },
+              'aria-pressed': current,
+              title: t('git.current'),
+              onClick: () => selectRevision('current'),
+            },
+            h('span', {
+              className: 'dsh-git-card-dot is-worktree' + (current ? ' is-active' : ''),
+              style: { top: HISTORY_TOP },
+              'aria-hidden': true,
+            }),
+            h('span', { className: 'dsh-git-card-body' },
+              h('span', { className: 'dsh-git-card-subject' }, t('git.current')),
+              h('span', { className: 'dsh-git-card-meta' }, t('git.uncommitted')))))),
+        h('div', { className: 'dsh-git-history-actions' },
+          h('select', {
+            className: 'dsh-git-merge-select',
+            value: mergeTarget,
+            disabled: mergeRefs.length === 0 || busy !== null,
+            title: mergeRefs.length === 0 ? t('git.mergeNoRef') : t('git.mergePick'),
+            'aria-label': t('git.mergePick'),
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMergeTarget(event.target.value),
+          },
+          h('option', { value: '' }, t('git.mergePick')),
+          mergeRefs.map((name) => h('option', { key: name, value: name }, name))),
+          h('button', {
+            type: 'button',
+            className: 'dsh-git-action is-primary',
+            disabled: mergeTarget === '' || busy !== null,
+            title: mergeTarget === '' ? t('git.mergeNoRef') : t('git.merge') + ' ' + mergeTarget,
+            onClick: () => { if (mergeTarget !== '') write('merge', { ref: mergeTarget }) },
+          }, h(MergeIcon), t('git.merge')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-git-action is-ghost',
+            disabled: activeCommit === null,
+            title: t('git.copyHash'),
+            onClick: copyHash,
+          }, h(CopyIcon), t('git.copyHash'))))
+
+  const statusBadge = (code: string): React.ReactNode =>
+    h('span', {
+      className: 'dsh-git-status is-' + code,
+      title: statusLabel(code, t),
+      'aria-label': statusLabel(code, t),
+    }, code === 'A' ? h(PlusIcon, { size: 10 }) : code === 'D' ? h(MinusIcon, { size: 10 }) : code)
+
+  const fileRow = (entry: GitFile, group: FileGroup, depth = 0): React.ReactNode => {
+    const parts = pathParts(entry.path)
+    const code = groupCode(entry, group)
+    const key = rowKey(group, entry.path)
+    const checked = activePicked.has(key)
+    visibleRows.push({ key, group, path: entry.path })
+    const open = (event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): void => {
+      if (!discardEdits()) return
+      setSelected(entry.path)
+      setMode(entry.status === '?' ? 'file' : 'changes')
+      const anchor = anchorRef.current
+      if (event.shiftKey && anchor !== null) {
+        const range = rangeKeys(visibleRows.map((row) => row.key), anchor, key)
+        if (range !== null) {
+          setPicked(new Set(range))
+          return
+        }
+      }
+      if (event.metaKey || event.ctrlKey) {
+        setPicked((current) => {
+          const next = new Set(current)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      } else {
+        setPicked(new Set([key]))
+      }
+      anchorRef.current = key
+    }
+    const reset = group === 'staged'
+    const label = reset ? t('git.reset') : t('git.add')
+    return h('div', {
+      key,
+      className: 'dsh-git-file-row'
+        + (selected === entry.path ? ' is-selected' : '')
+        + (checked ? ' is-picked' : ''),
+      style: depth === 0 ? undefined : { paddingLeft: 8 + depth * 12 },
+      role: 'button',
+      tabIndex: 0,
+      title: entry.oldPath === undefined ? entry.path : entry.oldPath + ' → ' + entry.path,
+      'aria-pressed': checked,
+      onClick: (event: React.MouseEvent) => open(event),
+      onKeyDown: (event: React.KeyboardEvent) => {
+        // The add/reset button inside the row handles its own keys.
+        if (event.target !== event.currentTarget) return
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        open(event)
+      },
+    },
+    statusBadge(code),
+    group === 'staged'
+      ? h('span', {
+          className: 'dsh-git-staged-mark',
+          title: t('git.staged'),
+          'aria-label': t('git.staged'),
+        }, h(CheckIcon, { size: 11 }))
+      : null,
+    h('span', { className: 'dsh-git-file-path' },
+      parts.dir === '' ? null : h('span', { className: 'dsh-git-file-dir' }, parts.dir),
+      parts.name),
+    h('span', { className: 'dsh-git-counts' }, countText(entry)),
+    group === 'single'
+      ? null
+      : h('button', {
+          type: 'button',
+          className: 'dsh-git-file-action' + (reset ? ' is-reset' : ' is-add'),
+          disabled: busy !== null,
+          title: label,
+          'aria-label': label + ' ' + entry.path,
+          onClick: (event: React.MouseEvent) => {
+            event.stopPropagation()
+            write(reset ? 'unstage' : 'stage', { path: entry.path })
+          },
+        }, reset ? h(UndoIcon) : h(PlusIcon)))
+  }
+
+  const toggleDir = (key: string): void => setCollapsed((current) => {
+    const next = new Set(current)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
+
+  const countFiles = (node: GitTreeNode): number =>
+    node.kind === 'file' ? 1 : node.children.reduce((total, child) => total + countFiles(child), 0)
+
+  /** Flat rows, or nested folders with collapsible children. */
+  const renderGroup = (list: GitFile[], group: FileGroup): React.ReactNode => {
+    if (viewMode === 'flat') return list.map((entry) => fileRow(entry, group, 0))
+    const byPath = new Map(list.map((entry) => [entry.path, entry]))
+    const walk = (nodes: GitTreeNode[], depth: number): React.ReactNode[] => {
+      const out: React.ReactNode[] = []
+      for (const node of nodes) {
+        if (node.kind === 'file') {
+          const entry = byPath.get(node.path)
+          if (entry !== undefined) out.push(fileRow(entry, group, depth))
+          continue
+        }
+        const key = group + ':dir:' + node.path
+        const open = !collapsed.has(key)
+        const reset = group === 'staged'
+        const folderLabel = reset ? t('git.resetFolder') : t('git.addFolder')
+        out.push(h('div', {
+          key,
+          className: 'dsh-git-dir-row',
+          style: { paddingLeft: 8 + depth * 12 },
+          role: 'button',
+          tabIndex: 0,
+          'aria-expanded': open,
+          onClick: () => toggleDir(key),
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.target !== event.currentTarget) return
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            toggleDir(key)
+          },
+        },
+        h(ChevronIcon, { open }),
+        h(FolderIcon),
+        h('span', { className: 'dsh-git-dir-name' }, node.name),
+        group === 'single'
+          ? null
+          : h('button', {
+              type: 'button',
+              className: 'dsh-git-dir-action' + (reset ? ' is-reset' : ' is-add'),
+              disabled: busy !== null,
+              title: folderLabel + ' ' + node.path,
+              'aria-label': folderLabel + ' ' + node.path,
+              onClick: (event: React.MouseEvent) => {
+                event.stopPropagation()
+                write(reset ? 'unstage' : 'stage', { path: node.path })
+              },
+            }, reset ? h(UndoIcon, { size: 12 }) : h(PlusIcon, { size: 12 })),
+        h('span', { className: 'dsh-git-dir-count' }, countFiles(node))))
+        if (open) out.push(...walk(node.children, depth + 1))
+      }
+      return out
+    }
+    return walk(buildFileTree(list.map((entry) => entry.path)), 0)
+  }
+
+  const sectionHead = (
+    label: string,
+    count: number,
+    group: FileGroup,
+  ): React.ReactNode =>
+    h('div', { className: 'dsh-git-section is-' + group },
+      h('span', null, label),
+      h('span', { className: 'dsh-git-changes-count' }, count))
+
+  const addAllPaths = [...unstagedFiles, ...untrackedFiles].map((entry) => entry.path)
+
+  const list = files === null
+    ? h('div', { className: 'dsh-git-note' }, loading ? t('git.loading') : t('git.noChanges'))
+    : files.length === 0
+      ? h('div', { className: 'dsh-git-note' }, t('git.noChanges'))
+      : current
+        ? h(React.Fragment, null,
+            stagedFiles.length === 0 ? null : sectionHead(t('git.staged'), stagedFiles.length, 'staged'),
+            renderGroup(stagedFiles, 'staged'),
+            unstagedFiles.length === 0 ? null : sectionHead(t('git.notStaged'), unstagedFiles.length, 'unstaged'),
+            renderGroup(unstagedFiles, 'unstaged'),
+            untrackedFiles.length === 0 ? null : sectionHead(t('git.untracked'), untrackedFiles.length, 'untracked'),
+            renderGroup(untrackedFiles, 'untracked'))
+        : renderGroup(files, 'single')
+
+  const bulk = activePicked.size > 1 && current && (addPicked.length > 0 || resetPicked.length > 0)
+    ? h('div', { className: 'dsh-git-bulk', role: 'region', 'aria-label': t('git.selected', { count: activePicked.size }) },
+        h('span', { className: 'dsh-git-bulk-count' }, t('git.selected', { count: activePicked.size })),
+        addPicked.length === 0 ? null : h('button', {
+          type: 'button',
+          className: 'dsh-git-bulk-button is-add',
+          disabled: busy !== null,
+          onClick: () => {
+            write('stage', { paths: addPicked })
+            clearPicked()
+          },
+        }, t('git.addSelected', { count: addPicked.length })),
+        resetPicked.length === 0 ? null : h('button', {
+          type: 'button',
+          className: 'dsh-git-bulk-button is-reset',
+          disabled: busy !== null,
+          onClick: () => {
+            write('unstage', { paths: resetPicked })
+            clearPicked()
+          },
+        }, t('git.resetSelected', { count: resetPicked.length })),
+        h('button', {
+          type: 'button',
+          className: 'dsh-git-bulk-clear',
+          onClick: clearPicked,
+        }, t('git.clearSelection')))
+    : null
+
+  return h('div', { className: 'dsh-git-split' + (repo === null ? ' is-plain' : ''), 'data-dsh-git-split': '' },
+    h('style', null, GIT_CSS),
+    repo === null || repo === undefined
+      ? null
+      : h('section', { className: 'dsh-git-code', 'aria-label': t('git.title'), style: { flexBasis: splitWidth + '%' } },
+          history,
+          notice === null
+            ? null
+            : h('div', { className: 'dsh-git-notice is-' + notice.kind, role: 'status' }, notice.text),
+          h('div', { className: 'dsh-git-body' },
+            h('aside', {
+              className: 'dsh-git-changes',
+              'aria-busy': busy !== null,
+              style: { width: changesWidth },
+            },
+              h('div', { className: 'dsh-git-changes-head' },
+                t('git.changes'),
+                files === null ? null : h('span', { className: 'dsh-git-changes-count' }, files.length),
+                h('div', { className: 'dsh-git-view-toggle', role: 'group', 'aria-label': t('git.viewToggle') },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-git-view-button' + (viewMode === 'flat' ? ' is-active' : ''),
+                    'aria-pressed': viewMode === 'flat',
+                    'aria-label': t('git.flatView'),
+                    title: t('git.flatView'),
+                    onClick: () => setViewMode('flat'),
+                  }, h(FlatIcon)),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-git-view-button' + (viewMode === 'tree' ? ' is-active' : ''),
+                    'aria-pressed': viewMode === 'tree',
+                    'aria-label': t('git.treeView'),
+                    title: t('git.treeView'),
+                    onClick: () => setViewMode('tree'),
+                  }, h(TreeViewIcon)))),
+              h('div', { className: 'dsh-git-file-list' }, list),
+              bulk,
+              current
+                ? h('div', { className: 'dsh-git-commit-box' },
+                    h('div', { className: 'dsh-git-quick' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-git-quick-button is-add',
+                        disabled: busy !== null || addAllPaths.length === 0,
+                        onClick: () => {
+                          write('stage', { paths: addAllPaths })
+                          clearPicked()
+                        },
+                      }, t('git.addAll')),
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-git-quick-button',
+                        disabled: busy !== null || stagedFiles.length === 0,
+                        onClick: () => {
+                          write('unstage', { paths: stagedFiles.map((entry) => entry.path) })
+                          clearPicked()
+                        },
+                      }, t('git.resetAll'))),
+                    h('div', { className: 'dsh-git-commit-row' },
+                      h('input', {
+                        className: 'dsh-git-commit-input',
+                        type: 'text',
+                        value: message,
+                        placeholder: t('git.commitMessage'),
+                        'aria-label': t('git.commitMessage'),
+                        spellCheck: false,
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMessage(event.target.value),
+                        onKeyDown: (event: React.KeyboardEvent) => {
+                          if (event.key === 'Enter') commit()
+                        },
+                      }),
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-git-primary-button',
+                        disabled: busy !== null,
+                        onClick: commit,
+                      }, t('git.commit'))))
+                : null),
+            h('div', {
+              className: 'dsh-git-resize',
+              role: 'separator',
+              'aria-orientation': 'vertical',
+              'aria-label': t('git.resize'),
+              'aria-valuenow': changesWidth,
+              'aria-valuemin': CHANGES_MIN,
+              'aria-valuemax': CHANGES_MAX,
+              tabIndex: 0,
+              onPointerDown: (event: React.PointerEvent) => {
+                event.preventDefault()
+                event.currentTarget.setPointerCapture(event.pointerId)
+                drag.current = { x: event.clientX, width: changesWidth }
+              },
+              onPointerMove: (event: React.PointerEvent) => {
+                const start = drag.current
+                if (start === null) return
+                setChangesWidth(Math.min(CHANGES_MAX, Math.max(CHANGES_MIN, start.width + event.clientX - start.x)))
+              },
+              onPointerUp: (event: React.PointerEvent) => {
+                drag.current = null
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId)
+                }
+              },
+              onKeyDown: (event: React.KeyboardEvent) => {
+                const step = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0
+                if (step === 0) return
+                event.preventDefault()
+                setChangesWidth((value) => Math.min(CHANGES_MAX, Math.max(CHANGES_MIN, value + step)))
+              },
+            }),
+            h('section', { className: 'dsh-git-content' },
+              h('div', { className: 'dsh-git-content-head' },
+                change === null
+                  ? null
+                  : h('span', {
+                      className: 'dsh-git-status dsh-git-content-status is-' + change.status,
+                      title: statusLabel(change.status, t),
+                    }, statusLabel(change.status, t)),
+                h('span', { className: 'dsh-git-content-path', title: selected ?? '' }, selected ?? t('git.pickFile')),
+                selected === null
+                  ? null
+                  : h('div', { className: 'dsh-git-mode' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-git-mode-button' + (mode === 'changes' ? ' is-active' : ''),
+                        'aria-pressed': mode === 'changes',
+                        onClick: () => { if (discardEdits()) setMode('changes') },
+                      }, t('git.changesTab')),
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-git-mode-button' + (mode === 'file' ? ' is-active' : ''),
+                        'aria-pressed': mode === 'file',
+                        onClick: () => setMode('file'),
+                      }, t('git.fileTab'))),
+                    mode === 'file' && revision === 'current' && file !== null
+                      && file.content !== undefined && file.binary !== true && file.tooLarge !== true
+                      ? h('div', { className: 'dsh-git-edit-actions' },
+                          editing
+                            ? h(React.Fragment, null,
+                                h('button', {
+                                  type: 'button',
+                                  className: 'dsh-git-edit-button is-primary',
+                                  disabled: busy !== null,
+                                  title: t('git.save'),
+                                  onClick: saveEdit,
+                                }, t('git.save')),
+                                h('button', {
+                                  type: 'button',
+                                  className: 'dsh-git-edit-button',
+                                  disabled: busy !== null,
+                                  title: t('git.cancel'),
+                                  onClick: cancelEdit,
+                                }, t('git.cancel')))
+                            : h('button', {
+                                type: 'button',
+                                className: 'dsh-git-edit-button',
+                                title: t('git.edit'),
+                                onClick: startEdit,
+                              }, t('git.edit')))
+                      : null),
+              selected === null
+                ? h('div', { className: 'dsh-git-note' }, t('git.pickFile'))
+                : h('div', { className: 'dsh-git-diff' },
+                    mode === 'file' ? renderFile() : renderDiff())))),
+    repo === null || repo === undefined
+      ? null
+      : h('div', {
+          className: 'dsh-git-split-resize',
+          role: 'separator',
+          'aria-orientation': 'vertical',
+          'aria-label': t('git.splitResize'),
+          'aria-valuenow': Math.round(splitWidth),
+          'aria-valuemin': SPLIT_MIN,
+          'aria-valuemax': SPLIT_MAX,
+          tabIndex: 0,
+          onPointerDown: (event: React.PointerEvent) => {
+            event.preventDefault()
+            event.currentTarget.setPointerCapture(event.pointerId)
+            const width = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0
+            splitDrag.current = { x: event.clientX, percent: splitWidth, width }
+          },
+          onPointerMove: (event: React.PointerEvent) => {
+            const start = splitDrag.current
+            if (start === null || start.width === 0) return
+            // 420px is the code pane's CSS min-width; 320px is the chat's floor.
+            const min = Math.max(SPLIT_MIN, (420 / start.width) * 100)
+            const max = Math.min(SPLIT_MAX, 100 - (320 / start.width) * 100)
+            if (min > max) return
+            const next = start.percent + ((event.clientX - start.x) / start.width) * 100
+            setSplitWidth(Math.min(max, Math.max(min, next)))
+          },
+          onPointerUp: (event: React.PointerEvent) => {
+            splitDrag.current = null
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
+          },
+          onKeyDown: (event: React.KeyboardEvent) => {
+            const step = event.key === 'ArrowLeft' ? -2 : event.key === 'ArrowRight' ? 2 : 0
+            if (step === 0) return
+            event.preventDefault()
+            setSplitWidth((value) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value + step)))
+          },
+        }),
+    h('section', { className: 'dsh-git-chat' }, chat))
+}

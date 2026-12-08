@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-fashlight
+      name: '@local/dsh-fashlight'

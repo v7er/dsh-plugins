@@ -18,7 +18,8 @@
       "icon": "layers",
       "workspaces": [
         "/Users/tuevo/Projects/fanzeal/gamehub",
-        "/Users/tuevo/Projects/fanzeal/gamehub/fzgame-arcade"
+        "/Users/tuevo/Projects/fanzeal/gamehub/fzgame-arcade",
+        "/Users/tuevo/Projects/fanzeal/gamehub/gamehub"
       ]
     },
     {
@@ -35,7 +36,15 @@
       "icon": "code",
       "workspaces": [
         "/Users/tuevo/.dsh/plugins",
-        "/Users/tuevo/.dotfiles/.agents"
+        "/Users/tuevo/.dotfiles/.agents",
+        "/Users/tuevo/Downloads/blenderCharacter"
+      ]
+    },
+    {
+      "id": "fanzeal",
+      "title": "Fanzeal",
+      "workspaces": [
+        "/Users/tuevo/Projects/fanzeal/fzconnect/fzconnect"
       ]
     }
   ]

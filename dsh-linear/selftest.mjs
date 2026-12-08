@@ -2,7 +2,7 @@
  * Self-check for the settings validator. Run: node selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { normalizeConfig } from './index.ts'
+import { normalizeConfig, pickWorkspace } from './index.ts'
 
 const base = {
   pollIntervalMs: 60_000,
@@ -19,7 +19,7 @@ assert.deepEqual(legacy.boards, [{
   id: 'default',
   name: 'Board',
   connectionId: 'default',
-  workspaces: [{ id: 'ws-1', name: 'dsh', path: '/tmp/dsh', projectId: 'proj-1', baseBranch: '' }],
+  workspaces: [{ id: 'ws-1', name: 'dsh', path: '/tmp/dsh', projectId: 'proj-1', baseBranch: '', labels: [] }],
 }])
 
 const multi = normalizeConfig({
@@ -44,6 +44,15 @@ assert.throws(() => normalizeConfig({
   connections: [{ id: 'c', apiKeyEnv: 'LINEAR_KEY' }],
   boards: [{ id: 'b', connectionId: 'missing' }],
 }), /unknown connection/)
+const sharedProject = normalizeConfig({
+  ...base,
+  connections: [{ id: 'c', apiKeyEnv: 'LINEAR_KEY' }],
+  boards: [{ id: 'b', connectionId: 'c', workspaces: [
+    { id: 'w1', projectId: 'p1', path: '/tmp/gamehub' },
+    { id: 'w2', projectId: 'p1', path: '/tmp/fzgame-arcade' },
+  ] }],
+})
+assert.equal(sharedProject.boards[0].workspaces.length, 2)
 assert.throws(() => normalizeConfig({
   ...base,
   connections: [{ id: 'c', apiKeyEnv: 'LINEAR_KEY' }],
@@ -58,5 +67,23 @@ assert.throws(() => normalizeConfig({
   boards: [{ id: 'b', connectionId: 'c', workspaces: [{ id: 'w', projectId: '' }] }],
 }), /needs a Linear project id/)
 assert.throws(() => normalizeConfig({ ...base, pollIntervalMs: 1000 }), /pollIntervalMs/)
+
+const gamehub = { id: 'w1', name: 'gamehub', path: '/tmp/gamehub/gamehub', labels: ['gamehub'] }
+const arcade = { id: 'w2', name: 'fzgame-arcade', path: '/tmp/gamehub/fzgame-arcade', labels: ['arcade'] }
+assert.equal(pickWorkspace({ title: 'Fix arcade leaderboard', description: '' }, [gamehub, arcade]), arcade)
+assert.equal(pickWorkspace({ title: 'Fix gamehub login', description: '' }, [gamehub, arcade]), gamehub)
+assert.equal(pickWorkspace({ title: 'Arcade and gamehub shared auth', description: '' }, [gamehub, arcade]), null)
+assert.equal(pickWorkspace({ title: 'Bump dependencies', description: '' }, [gamehub, arcade]), null)
+assert.equal(pickWorkspace({ title: 'Bump dependencies', description: '', labels: { nodes: [{ name: 'arcade' }] } }, [gamehub, arcade]), arcade)
+assert.equal(pickWorkspace({ title: 'Bump dependencies', description: '', labels: { nodes: [{ name: 'gamehub' }] } }, [gamehub, arcade]), gamehub)
+assert.equal(pickWorkspace({ title: 'Bump dependencies', description: '', labels: { nodes: [{ name: 'arcade' }, { name: 'gamehub' }] } }, [gamehub, arcade]), null)
+const labelled = normalizeConfig({
+  ...base,
+  connections: [{ id: 'c', apiKeyEnv: 'LINEAR_KEY' }],
+  boards: [{ id: 'b', connectionId: 'c', workspaces: [
+    { id: 'w1', projectId: 'p1', path: '/tmp/a', labels: ['arcade', ' arcade ', ''] },
+  ] }],
+})
+assert.deepEqual(labelled.boards[0].workspaces[0].labels, ['arcade'])
 
 console.log('dsh-linear selftest: ok')

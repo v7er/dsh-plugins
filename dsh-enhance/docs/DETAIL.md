@@ -1,12 +1,14 @@
 # dsh-enhance
 
-Five additions to the Web/Desktop client:
+Seven additions to the Web/Desktop client:
 
 1. **Global bar** — a bottom bar with persistent multi-shell terminals and a two-pane split. It stays mounted across sessions.
 2. **Status bar** — a Neovim-style session line above the global bar, with configurable segments.
 3. **Workspace browser with icons and badges** — replaces the shipped `sidebar.workspaces` browser with a compact list that reads `badges.json`. The focused session and its workspace are highlighted.
 4. **Virtual groups** — group workspaces under named folders from `groups.json`.
 5. **Editor tab** — a right-sidebar tab that runs Neovim through `ttyd`, or embeds any noVNC desktop.
+6. **Review tab** — a right-sidebar tab listing every file written or edited this turn, and every image the turn captured.
+7. **Git split** — when the Session folder is inside a Git repository, the conversation splits into a horizontal commit timeline with branch lanes, staged and working files, and diff on the left and the chat on the right. Files can be staged and unstaged, a commit message can be committed and pushed, and a branch tip can be merged or its hash copied from the pane.
 
 ## Feature toggles
 
@@ -23,7 +25,11 @@ Open **Settings → dsh-enhance** and use the switches. They write `config.json`
     "right": ["status", "time"]
   },
   "virtualGroups": true,
-  "splitPanes": true
+  "splitPanes": true,
+  "rightbar": true,
+  "flow": true,
+  "editorTab": true,
+  "gitSplit": true
 }
 ```
 
@@ -32,6 +38,10 @@ Open **Settings → dsh-enhance** and use the switches. They write `config.json`
 - `statusbar: false` → no status line.
 - `virtualGroups: false` → flat workspace list.
 - `splitPanes: false` → no split button.
+- `rightbar: false` → no focus ring on the right sidebar.
+- `flow: false` → no Flow conversation view, and new Sessions keep the shipped view.
+- `editorTab: false` → no Editor tab in the right sidebar, `/enhance` hides its Editor option, and `/enhance editor` is refused.
+- `gitSplit: false` → the conversation keeps its normal single-pane layout in every folder.
 
 Reload the page after changing a switch.
 
@@ -80,7 +90,9 @@ Edit `groups.json`:
 }
 ```
 
-Group rows render above ungrouped workspaces, with a title and member count. Members indent under the group and are always visible.
+Group rows render above ungrouped workspaces, with a title and member count. Members indent under the group and are always visible. The header's `+` creates an empty group (it asks for a name and saves it to `groups.json`). A group's `+` opens a menu of ungrouped workspaces plus **Add folder…**, so a new group can be filled without editing the file. Empty groups stay visible.
+
+Workspaces that belong to no group are not shown as rows: their sessions are listed flat under the groups. A workspace with no sessions keeps its row so it can still be managed.
 
 ## Workspace icons and badges
 
@@ -121,7 +133,7 @@ The decorator is a CSS `::before` on the Chat tool row. The Trajectory tab has n
 
 ## Shadow browser caveats
 
-The replacement keeps workspace rows, new session, rename, delete, add by folder picker, search, and session rows. Click a workspace's folder icon or name to expand or collapse its sessions; an expanded folder is green. The header's `⊟` collapses every workspace except those with a running session. The header's `+` opens the native folder picker and adds the chosen directory. Each workspace row shows only `+` (new session) and `⋯` (more). More opens Change icon, Rename, and Delete. Each session row shows a trash icon on hover: it archives the session, which is DSH's only removal (the log is kept). A session with running work asks before stopping it. Change icon opens a Lucide icon grid and saves the choice to `badges.json`. It does **not** keep drag reordering, fork, pin, content search, or the session context menu. Those remain in the shipped browser, which returns when `shadowBrowser` is false or when the replacement throws.
+The replacement keeps workspace rows, new session, rename, delete, add by folder picker, search, and session rows. Click a workspace's folder icon or name to expand or collapse its sessions; an expanded folder is green. The header's `⊟` collapses every workspace except those with a running session. The header's `+` creates an empty group; the folder picker lives under each group's `+` menu. Each workspace row shows only `+` (new session) and `⋯` (more). More opens Change icon, Move to group, Remove from group (when grouped), Rename, and Delete. Each session row shows a trash icon on hover: it archives the session, which is DSH's only removal (the log is kept). A session with running work asks before stopping it. Change icon opens a Lucide icon grid and saves the choice to `badges.json`. It does **not** keep drag reordering, fork, pin, content search, or the session context menu. Those remain in the shipped browser, which returns when `shadowBrowser` is false or when the replacement throws.
 
 A plugin cannot rewrite itself after a DSH upgrade. The replacement has an error boundary that disposes it and restores the shipped browser on a render failure; it does not auto-update its own code.
 
@@ -192,11 +204,44 @@ docker run -d -p 6080:6080 \
 
 That image serves noVNC at `http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale` with a minimal Xfce desktop. Install Sublime Text or Zed inside it (`docker exec`), then open the URL from the picker.
 
+## Review tab (right sidebar)
+
+A **Review** tab beside Files, Terminal, Browser, and Editor. It collects what the current turn produced so it can be checked without opening each tool row:
+
+- **Files** — every `write`, `edit`, `apply_patch`, or `str_replace_editor` result in the loaded turn. A write shows the captured file content, an edit shows the `- old / + new` replacement, and a patch lists every file it touched with the patch body. Repeated changes to one path collapse into one row with an edit count.
+- **Images** — every image block in the turn: user attachments, `read_image` results, screenshots returned by tools, and assistant image output. Thumbnails use the shipped DSH gallery, so click opens the normal lightbox.
+- Turns are grouped newest first. The tab is live: it reads the Trajectory snapshot, so rows and previews update while the turn runs.
+- A file row opens the captured text in the pane; **Back** or Escape returns to the list. Previews stop at 120 KB and say so.
+- Images load through the Host's authorized attachment URL; the tab starts no process of its own.
+
+Open it from the right sidebar's guide card, or run `/enhance` and pick **Review**. `/enhance review` typed at the Host only points at the tab, because opening a client tab is a client action.
+
+## Git split view
+
+When the focused Session's folder sits inside a Git repository, the main area becomes two left-aligned panels: the repository view on the left, the conversation on the right. The repository view has a horizontal commit timeline with its branch lanes, then changed files beside the diff or the whole file.
+
+- **Detection and auto refresh.** The client asks the Host for the repository root whenever the focused Session's `cwd` changes, and again after every action, refresh, or 3-second poll while the window is visible. The timeline and changed files therefore follow edits made outside the pane; a hidden window pauses the poll and a focus or visibility change refreshes at once. A folder outside Git keeps the normal conversation.
+- **Commit timeline.** The last 32 commits read oldest to newest, left to right, one 248 px card each, followed by a `Working tree` card for the uncommitted changes. Each card carries its subject, short hash, author, and date. `buildGraph` lanes draw as curves behind the dots, one status colour per lane, and a merge commit's dot is larger than the rest. The rail opens at the newest end, scrolls horizontally, and a click or Tab-and-Enter selects that revision.
+- **Refs.** A commit shows `HEAD` when it is the current HEAD, plus chips for every local branch, remote branch, and tag pointing at it. Chip colour separates local (green), remote (blue), and tag (yellow).
+- **Working tree card.** The card at the newest end selects the uncommitted changes; selecting a commit lists that revision's changes instead.
+- **Copy hash and merge.** `Copy hash` copies the selected commit's full hash. The merge picker lists every branch, remote branch, and tag except the checked-out branch; `Merge` runs `git merge --no-edit` for the chosen ref. Conflicts and other failures appear in the notice strip.
+- **Changes.** The left column lists changed files for the selected revision with status `M`, `A`, `D`, `R`, `C`, `U`, `T`, `?` and `+additions −deletions` when Git reports them. On the working tree the list splits into tinted `Staged`, `Not staged`, and `Untracked` sections from the two porcelain columns; a file with both staged and unstaged edits appears in both. A status badge tints each row, `A`/`D` carry a plus/minus icon as well as the letter, and every staged row carries a green check so the added/not-added split is visible per file, not only per section. Each row carries `+` (add) or `↺` (reset). Above the commit message field, small `Add all` / `Reset all` text actions cover the whole list. The first non-deleted file is selected automatically.
+- **Multi-select.** A click selects one file and shows its diff. Shift-click extends the range from the last click, Cmd/Ctrl-click toggles a row, and keyboard Enter/Space follows the same rules. Two or more selected rows show a bar with `Add N`, `Reset N`, and `Clear`; each action sends the whole path list to Git in one call.
+- **Flat or tree.** A two-button toggle switches the changed-file list between a flat path list and a folder tree. The tree nests folders, collapses a folder on click or Enter, and opens fully expanded. A folder row carries its own `+`/`↺` action, so one click adds or resets every file under that folder.
+- **Resize.** The divider between the changed files and the diff is draggable (pointer or arrow keys), clamped to 180–520 px.
+- **Diff.** The right column renders the selected file's unified diff with old/new line numbers and coloured add/remove rows. The `File` tab shows the whole file instead; an untracked file opens there directly. Diffs cap at 512 KB, display at 2500 rows, and say when either limit was hit. Binary and oversized files are named, not dumped.
+- **Syntax highlighting.** Shiki 4.6.1 colours the `File` tab and both sides of the diff. The CSS-variables theme reads the host's `--shiki-*` palette, so it follows the light and dark app themes; the language comes from the file name or extension, with every language Shiki bundles available, and unknown types stay plain. The diff highlights the old and new sides separately so multi-line strings and comments keep their context. Highlighting is skipped above 200 KB and past the 2500 displayed diff rows.
+- **Edit and save.** On the working tree, the `File` tab carries `Edit`; it turns into a plain-text editor sized to the pane. `Save` (or Cmd/Ctrl+S) writes the file back, `Cancel` drops the draft, and changing file or revision asks before discarding unsaved text. A save is refused when the file's mtime changed on disk since the draft opened, so an external edit is not clobbered. Commit revisions are read-only.
+- **Commit and push.** On `Working tree` the footer holds a commit message field (Enter commits) and a `Commit` button; the header carries `↑` to push the current branch. Failures — nothing staged, no upstream, rejected push — appear in a notice strip under the header with Git's own message. Add, reset, commit, push, and merge each reload the pane on success.
+- **Chat.** The right pane is the shipped Conversation content forced to the Chat view. The shipped conversation header, its View tabs, and its right-sidebar expand button are not rendered while the split is active; the repository header carries its own right-sidebar toggle instead. Flow is reachable only with `gitSplit: false`.
+- **Narrow frames.** Below 900 px of center width the repository pane hides and the chat keeps the room.
+- **Safety.** `GET` on `/dsh-enhance/git` reads; `POST` stages, unstages, commits, pushes, merges, or writes one file. Every requested path resolves under the repository root and is refused when a symlink leaves it; revisions must be `current` or a hex object id. Writes run `git` without a shell, with no user-supplied flags; the commit message (non-empty, at most 2000 characters) and the edited file body (at most 512 KB, only when its mtime still matches the open draft) are the free text, and merge takes a ref name already read from the repository. A merge can conflict and leave the working tree in the merging state, so it is never undoable from the pane. The route is bound to `127.0.0.1` like the terminal route and has no authentication, so any local process can commit or push in the focused repository. `git commit` and `git merge` run the repository's own hooks, so a hostile repository can execute code when you press Commit or Merge.
+
 ## Slash command
 
 `/enhance` is a Host command with a client-side subcommand picker.
 
-- Bare `/enhance` (menu pick or Enter) opens a popup with **New terminal**, **Editor**, **Status**, and **Config**. New terminal opens a shell tab in the global bar; Editor opens the right-sidebar editor tab; Status and Config run on the Host.
+- Bare `/enhance` (menu pick or Enter) opens a popup with **New terminal**, **Editor**, **Review**, **Status**, and **Config**. New terminal opens a shell tab in the global bar; Editor and Review open their right-sidebar tabs; Status and Config run on the Host.
 - Typed `/enhance <sub>` skips the popup and goes straight to the Host handler:
 
 | Subcommand | Effect |
@@ -204,6 +249,7 @@ That image serves noVNC at `http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=
 | `status` | ttyd path, terminal count, available editors |
 | `terminal [shell]` | starts a terminal, returns its URL |
 | `editor [id]` | starts an editor, returns its URL or desktop-open note |
+| `review` | points at the right-sidebar Review tab |
 | `stop <terminal\|editor> <id>` | stops that process |
 | `config` | prints the plugin configuration |
 

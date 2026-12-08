@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Bottom terminal dock, workspace browser, and a right-sidebar editor tab backed by ttyd or noVNC.",
+  "description": "Bottom terminal dock, workspace browser, right-sidebar editor and review tabs, and a Git split view.",
   "scripts": {
     "build": "vite build --config vite.config.ts && vite build --config vite.host.config.ts",
     "build:client": "vite build --config vite.config.ts",
     "build:host": "vite build --config vite.host.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/flow-graph.test.ts"
+    "test": "node --test src/flow-graph.test.ts src/flow-markdown.test.ts src/flow-review.test.ts src/git-tree.test.ts src/git-diff.test.ts src/git-graph.test.ts src/highlight-lang.test.ts src/git-write.test.ts"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -44,6 +44,7 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@xyflow/react": "^13.0.2",
+    "shiki": "4.6.1",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"
   }

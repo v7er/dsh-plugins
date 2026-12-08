@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildFlowGraph, type FlowInput } from './flow-graph.ts'
+import { buildFlowGraph, shellDetailBody, type FlowInput } from './flow-graph.ts'
 import { MOCK_FLOW_SNAPSHOT, MOCK_FLOW_TODOS } from './flow-mock.ts'
 import { CONVERSATION_STORE_KEY, FLOW_VIEW_ID, preferFlowView } from './flow-preference.ts'
 
@@ -143,6 +143,46 @@ test('stored events fill gaps left by the live trajectory window', () => {
   assert.ok(graph.persistEvents.some((event) => event.id === 'task-call-old'))
 })
 
+test('an interrupted call says so in its detail instead of showing only the command', () => {
+  const graph = buildFlowGraph(input({
+    storedTurns: [1],
+    storedEvents: [{
+      id: 'task-call-stuck',
+      turn: 1,
+      step: 1,
+      phase: 'testing',
+      title: '> npm test',
+      detail: '> npm test',
+      status: 'running',
+      tool: 'bash',
+    }],
+    snapshot: {
+      eventNodes: [{ kind: 'user', seq: 1, turn: 1, step: 1, content: [{ type: 'text', text: 'go' }] }],
+      requests: [{ turn: 1, status: 'complete' }],
+      partial: null,
+      runningCalls: [],
+    },
+  }))
+
+  const check = graph.groups[0].checks[0]
+  assert.equal(check.status, 'error')
+  assert.equal(check.meta, 'flow.interrupted')
+  assert.equal(graph.detailById['task-call-stuck'].body, '> npm test\n\nflow.noResult')
+})
+
+test('shell details split into the command and the result', () => {
+  assert.deepEqual(shellDetailBody('> npm test\n\nflow.result\npass 12'), {
+    command: 'npm test',
+    rest: 'flow.result\npass 12',
+  })
+  assert.deepEqual(shellDetailBody('> npm test\n\nflow.noResult'), {
+    command: 'npm test',
+    rest: 'flow.noResult',
+  })
+  assert.deepEqual(shellDetailBody('> line one\nline two'), { command: 'line one\nline two', rest: '' })
+  assert.equal(shellDetailBody('src/a.ts'), null)
+})
+
 test('turn selection picks an older turn and lists every turn', () => {
   const snapshot = {
     eventNodes: [
@@ -263,6 +303,25 @@ test('task and check caps keep the map readable', () => {
   assert.equal(graph.groups[5].title, '+5 more')
   assert.equal(graph.groups[0].checks.length, 6)
   assert.equal(graph.groups[0].checks[5].title, '+5 more')
+  assert.ok(graph.detailById['task-0-more'].body.includes('src/file-5.ts'))
+})
+
+test('task detail lists its checks so a node click has content', () => {
+  const graph = buildFlowGraph(input({
+    todos: [{ content: 'read the file', status: 'completed' }],
+    snapshot: {
+      eventNodes: [
+        { kind: 'user', seq: 1, turn: 1, step: 1, content: [{ type: 'text', text: 'go' }] },
+        { kind: 'tool-result', seq: 2, turn: 1, step: 1, callId: 'a', name: 'read_file', args: { path: 'src/a.ts' }, content: 'ok' },
+      ],
+      requests: [{ turn: 1, status: 'complete' }],
+      partial: null,
+      runningCalls: [],
+    },
+  }))
+
+  const body = graph.detailById['task-0-detail'].body
+  assert.equal(body, '✓ src/a.ts')
 })
 
 test('task icon follows the strongest action, not the first check', () => {

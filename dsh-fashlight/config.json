@@ -1,0 +1,10 @@
+{
+  "boards": [
+    {
+      "id": "default",
+      "name": "Board",
+      "workspaces": []
+    }
+  ],
+  "promptTemplate": ""
+}

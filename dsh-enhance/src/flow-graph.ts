@@ -149,7 +149,7 @@ interface FlowBlock {
   text?: string
 }
 
-interface FlowEventNode {
+export interface FlowEventNode {
   kind?: string
   seq?: number
   turn?: number
@@ -374,11 +374,11 @@ function stepOfLocation(location: FlowLocation | undefined): number | null {
   return null
 }
 
-function turnOfNode(node: FlowEventNode, locations: ReadonlyMap<number, FlowLocation> | undefined): number | null {
+export function turnOfNode(node: FlowEventNode, locations: ReadonlyMap<number, FlowLocation> | undefined): number | null {
   return turnOfLocation(locations?.get(node.seq)) ?? (typeof node.turn === 'number' ? node.turn : null)
 }
 
-function stepOfNode(node: FlowEventNode, locations: ReadonlyMap<number, FlowLocation> | undefined): number | null {
+export function stepOfNode(node: FlowEventNode, locations: ReadonlyMap<number, FlowLocation> | undefined): number | null {
   return stepOfLocation(locations?.get(node.seq)) ?? (typeof node.step === 'number' ? node.step : null)
 }
 
@@ -550,7 +550,7 @@ function decoratorOf(name: string | undefined, args: unknown, max = MAX_TITLE): 
 }
 
 /** Readable detail body: the decorator line, then the result. No raw JSON. */
-function toolBody(name: string | undefined, args: unknown, result: string, t: (key: string) => string): string {
+function toolBody(name: string | undefined, args: unknown, result: string, t: (key: string) => string, pending = false): string {
   const tool = (name ?? '').toLowerCase()
   const command = stringField(argsRecord(args), ['command', 'cmd'])
   // The detail keeps a multi-line shell command intact; the row stays one line.
@@ -560,7 +560,19 @@ function toolBody(name: string | undefined, args: unknown, result: string, t: (k
   const parts: string[] = []
   if (decorator !== '') parts.push(decorator)
   if (result !== '') parts.push(`${t('flow.result')}\n${result}`)
+  else if (!pending) parts.push(t('flow.noResult'))
   return parts.join('\n\n')
+}
+
+/**
+ * Split a shell detail back into its command line and the rest (result or note).
+ * `toolBody` writes the command first, then a blank line, then the result.
+ */
+export function shellDetailBody(body: string): { command: string; rest: string } | null {
+  if (!body.startsWith('> ')) return null
+  const end = body.indexOf('\n\n')
+  const head = end === -1 ? body : body.slice(0, end)
+  return { command: head.replace(/^>\s?/u, ''), rest: end === -1 ? '' : body.slice(end + 2) }
 }
 
 function firstPrompt(events: readonly FlowEventNode[]): string {
@@ -635,7 +647,15 @@ function taskIndexForStep(step: number, taskCount: number): number {
 function planGlyph(status: FlowStatus): string {
   if (status === 'done') return '✓'
   if (status === 'running') return '▸'
+  if (status === 'error') return '✗'
   return '○'
+}
+
+/** One detail line per check: status glyph, title, and its meta when present. */
+function checkLines(checks: readonly FlowCheck[]): string {
+  return checks
+    .map((check) => `${planGlyph(check.status)} ${check.title}${check.meta === undefined || check.meta === '' ? '' : ` · ${check.meta}`}`)
+    .join('\n')
 }
 
 /**
@@ -866,7 +886,7 @@ export function buildFlowGraph(input: FlowInput): FlowGraph {
       `task-call-${call.callId === undefined || call.callId === '' ? `running-${index}` : call.callId}`,
       phase,
       decoratorOf(call.name, args),
-      toolBody(call.name, args, '', input.t),
+      toolBody(call.name, args, '', input.t, true),
       'running',
       input.t('flow.running'),
       toolIcon(call.name, phase),
@@ -930,15 +950,28 @@ export function buildFlowGraph(input: FlowInput): FlowGraph {
         if (check.status === 'running') {
           check.status = 'error'
           check.meta = input.t('flow.interrupted')
+          // The call never returned, so its detail has no result section yet.
+          const detail = detailById[check.id]
+          if (detail !== undefined && check.tool !== undefined) {
+            detail.body = `${detail.body}\n\n${input.t('flow.noResult')}`
+          }
         }
       }
     }
     const total = checks.length
     const done = checks.filter((check) => check.status === 'done').length
     if (checks.length > MAX_CHECKS) {
-      const hidden = checks.length - (MAX_CHECKS - 1)
+      const hidden = checks.slice(MAX_CHECKS - 1)
       checks.length = MAX_CHECKS - 1
-      checks.push({ id: `task-${index}-more`, phase: 'other', title: `+${hidden} more`, status: 'done', icon: 'info' })
+      const moreId = `task-${index}-more`
+      checks.push({ id: moreId, phase: 'other', title: `+${hidden.length} more`, status: 'done', icon: 'info' })
+      detailById[moreId] = {
+        id: moreId,
+        title: `+${hidden.length} more`,
+        subtitle: input.t('flow.task'),
+        body: checkLines(hidden),
+        status: 'done',
+      }
     }
     const planStatus = taskStatuses[index] ?? 'idle'
     const groupStatus: FlowStatus = checks.some((check) => check.status === 'running')
@@ -952,7 +985,7 @@ export function buildFlowGraph(input: FlowInput): FlowGraph {
       id: detailId,
       title,
       subtitle: input.t('flow.task'),
-      body: title,
+      body: checks.length === 0 ? title : checkLines(checks),
       status: groupStatus,
     }
     groups.push({ id: `task-${index}`, index, title, status: groupStatus, checks, done, total, detailId })

@@ -1,5 +1,7 @@
 import React from 'react'
 import { FlowView } from './flow-view'
+import { GitSplit } from './git-view'
+import { ReviewView } from './review-view'
 import { preferFlowView } from './flow-preference'
 
 const h: any = React.createElement
@@ -12,7 +14,7 @@ let layoutService: any = null
 
     const en = {
       'meta.title': 'Terminal and workspace',
-      'meta.description': 'Persistent multi-shell terminal in the right sidebar, plus workspace icons and badges.',
+      'meta.description': 'Terminal dock, workspace browser, right-sidebar editor and review tabs, and a Git split view.',
       'dock.new': 'New terminal',
       'dock.close': 'Close terminal',
       'dock.empty': 'No terminal open',
@@ -42,6 +44,76 @@ let layoutService: any = null
       'settings.reload': 'Reload the page to apply changes.',
       'settings.statusbar': 'Status bar',
       'settings.statusbarHint': 'Session status line above the global bar. Segments: config.json statusbarSegments.',
+      'settings.rightbar': 'Enhance right sidebar',
+      'settings.rightbarHint': 'Green focus ring around the right sidebar.',
+      'settings.flow': 'Flow view',
+      'settings.flowHint': 'Graph of the current turn in the conversation.',
+      'settings.editorTab': 'Editor in right sidebar',
+      'settings.editorTabHint': 'Editor tab beside Files, Terminal and Browser.',
+      'settings.gitSplit': 'Git split view',
+      'settings.gitSplitHint': 'When the Session folder is a Git repository, show commits, changed files, and diffs beside the chat.',
+      'git.title': 'Repository',
+      'git.history': 'Commit history',
+      'git.current': 'Uncommitted changes',
+      'git.uncommitted': 'Working tree',
+      'git.noCommits': 'No commits yet.',
+      'git.changes': 'Changes',
+      'git.changesTab': 'Changes',
+      'git.fileTab': 'File',
+      'git.edit': 'Edit',
+      'git.save': 'Save',
+      'git.cancel': 'Cancel',
+      'git.saved': 'Saved.',
+      'git.discardEdits': 'Discard unsaved changes?',
+      'git.noChanges': 'No changed files.',
+      'git.noDiff': 'No diff for this file.',
+      'git.pickFile': 'Pick a changed file.',
+      'git.head': 'HEAD',
+      'git.truncated': 'Diff truncated. Open the File tab for the rest.',
+      'git.loading': 'Loading…',
+      'git.binary': 'Binary file, not shown.',
+      'git.tooLarge': 'File is larger than 512 KB, not shown.',
+      'git.refresh': 'Refresh history and changes',
+      'git.sidebar': 'Toggle right sidebar',
+      'git.status.M': 'Modified',
+      'git.status.A': 'Added',
+      'git.status.D': 'Deleted',
+      'git.status.R': 'Renamed',
+      'git.status.C': 'Copied',
+      'git.status.U': 'Conflicted',
+      'git.status.T': 'Type changed',
+      'git.status.?': 'Untracked',
+      'git.copyHash': 'Copy hash',
+      'git.copied': 'Hash copied.',
+      'git.copyFailed': 'Clipboard unavailable.',
+      'git.merge': 'Merge',
+      'git.merged': 'Merged {ref}',
+      'git.mergeNoRef': 'No other branch or tag to merge',
+      'git.mergePick': 'Merge branch…',
+      'git.resize': 'Resize changed files',
+      'git.splitResize': 'Resize Git and prompt panes',
+      'git.viewToggle': 'Changed files view',
+      'git.flatView': 'Flat',
+      'git.treeView': 'Tree',
+      'git.staged': 'Staged',
+      'git.notStaged': 'Not staged',
+      'git.untracked': 'Untracked',
+      'git.add': 'Add file',
+      'git.reset': 'Reset file',
+      'git.addAll': 'Add all',
+      'git.resetAll': 'Reset all',
+      'git.addFolder': 'Add folder',
+      'git.resetFolder': 'Reset folder',
+      'git.selected': '{count} selected',
+      'git.addSelected': 'Add {count}',
+      'git.resetSelected': 'Reset {count}',
+      'git.clearSelection': 'Clear',
+      'git.commitMessage': 'Commit message',
+      'git.commit': 'Commit',
+      'git.commitEmpty': 'Write a commit message first.',
+      'git.committed': 'Committed {hash}',
+      'git.push': 'Push',
+      'git.pushed': 'Pushed.',
       'statusbar.label': 'Session status',
       'statusbar.openPath': 'Open folder',
       'statusbar.noSession': 'No session',
@@ -58,12 +130,14 @@ let layoutService: any = null
       'browser.deleteConfirm': 'Remove "{title}" from the sidebar? Files and sessions stay.',
       'browser.deleteSession': 'Delete session',
       'browser.deleteRunning': 'This session is running. Stop its work and remove it from the list?',
-      'browser.add': 'Add workspace',
       'browser.collapseAll': 'Collapse all (keep running)',
       'browser.more': 'More',
       'browser.changeIcon': 'Change icon',
-      'browser.moveTo': 'Move to {group}',
       'browser.empty': 'No workspaces',
+      'browser.newGroup': 'New group',
+      'browser.groupName': 'Group name',
+      'browser.addFolder': 'Add folder…',
+      'browser.ungroupDrop': 'Drop here to remove from group',
       'header.back': 'Back to the previous panel',
       'editor.card': 'Editor',
       'editor.cardHint': 'Neovim, VS Code, or a noVNC desktop in the right sidebar.',
@@ -130,6 +204,7 @@ let layoutService: any = null
       'flow.prompt': 'Prompt',
       'flow.noPrompt': 'No prompt recorded',
       'flow.noDetail': 'No detail recorded',
+      'flow.noResult': 'No result recorded',
       'flow.pending': 'Pending',
       'flow.streaming': 'Streaming',
       'flow.interrupted': 'Interrupted',
@@ -141,6 +216,30 @@ let layoutService: any = null
       'flow.task': 'Task',
       'flow.selectTurn': 'Select turn',
       'flow.mock': 'Mock',
+      'review.title': 'Review',
+      'review.guide': 'Files written or edited this turn, and every image it captured.',
+      'review.counts': '{files} files · {images} images',
+      'review.turnCounts': '{files} files · {images} images',
+      'review.files': 'Files',
+      'review.images': 'Images',
+      'review.turn': 'Turn {turn}',
+      'review.write': 'Written',
+      'review.edit': 'Edited',
+      'review.patch': 'Patched',
+      'review.edits': '{count} edits',
+      'review.back': 'Back to the review list',
+      'review.open': 'Open',
+      'review.image': 'Image',
+      'review.imageOnly': 'No preview',
+      'review.truncated': 'Preview truncated at {count} KB',
+      'review.running': 'Running',
+      'review.failed': 'Failed',
+      'review.empty': 'No files or images yet',
+      'review.emptyHint': 'Files this turn writes or edits, and every image it reads or captures, appear here.',
+      'review.unavailable': 'Artifact data unavailable',
+      'review.unavailableHint': 'The built-in Trajectory view is not loaded in this profile.',
+      'command.review': 'Review',
+      'command.reviewDetail': 'Files and images captured this turn',
       'command.search': 'Search subcommands',
       'command.empty': 'No subcommands',
       'command.noResults': 'No matching subcommand',
@@ -160,7 +259,7 @@ let layoutService: any = null
 
     const zh = {
       'meta.title': '终端与工作区',
-      'meta.description': '右侧栏中的常驻多 shell 终端，以及工作区图标和徽标。',
+      'meta.description': '终端停靠栏、工作区浏览器、右侧栏编辑器和审查标签，以及 Git 分栏视图。',
       'dock.new': '新建终端',
       'dock.close': '关闭终端',
       'dock.empty': '没有打开的终端',
@@ -190,6 +289,76 @@ let layoutService: any = null
       'settings.reload': '重新加载页面以应用更改。',
       'settings.statusbar': '状态栏',
       'settings.statusbarHint': '全局栏上方的会话状态行。分段配置见 config.json 的 statusbarSegments。',
+      'settings.rightbar': '增强右侧栏',
+      'settings.rightbarHint': '右侧栏获得键盘焦点时显示绿色边框。',
+      'settings.flow': '流程视图',
+      'settings.flowHint': '以图表显示当前轮次。',
+      'settings.editorTab': '右侧栏编辑器',
+      'settings.editorTabHint': '文件、终端和浏览器旁边的编辑器标签。',
+      'settings.gitSplit': 'Git 分栏视图',
+      'settings.gitSplitHint': '当会话目录是 Git 仓库时，在对话旁边显示提交、更改文件和差异。',
+      'git.title': '仓库',
+      'git.history': '提交历史',
+      'git.current': '未提交的更改',
+      'git.uncommitted': '工作区',
+      'git.noCommits': '还没有提交。',
+      'git.changes': '更改',
+      'git.changesTab': '更改',
+      'git.fileTab': '文件',
+      'git.edit': '编辑',
+      'git.save': '保存',
+      'git.cancel': '取消',
+      'git.saved': '已保存。',
+      'git.discardEdits': '放弃未保存的更改？',
+      'git.noChanges': '没有更改的文件。',
+      'git.noDiff': '此文件没有差异。',
+      'git.pickFile': '选择一个更改的文件。',
+      'git.head': 'HEAD',
+      'git.truncated': '差异已截断。请打开“文件”标签查看其余内容。',
+      'git.loading': '加载中…',
+      'git.binary': '二进制文件，不显示。',
+      'git.tooLarge': '文件超过 512 KB，不显示。',
+      'git.refresh': '刷新历史和更改',
+      'git.sidebar': '切换右侧栏',
+      'git.status.M': '已修改',
+      'git.status.A': '已添加',
+      'git.status.D': '已删除',
+      'git.status.R': '已重命名',
+      'git.status.C': '已复制',
+      'git.status.U': '冲突',
+      'git.status.T': '类型变更',
+      'git.status.?': '未跟踪',
+      'git.copyHash': '复制哈希',
+      'git.copied': '已复制哈希。',
+      'git.copyFailed': '剪贴板不可用。',
+      'git.merge': '合并',
+      'git.merged': '已合并 {ref}',
+      'git.mergeNoRef': '没有其他分支或标签可合并',
+      'git.mergePick': '合并分支…',
+      'git.resize': '调整更改面板宽度',
+      'git.splitResize': '调整 Git 与对话面板宽度',
+      'git.viewToggle': '更改文件视图',
+      'git.flatView': '平铺',
+      'git.treeView': '树形',
+      'git.staged': '已暂存',
+      'git.notStaged': '未暂存',
+      'git.untracked': '未跟踪',
+      'git.add': '添加文件',
+      'git.reset': '重置文件',
+      'git.addAll': '全部添加',
+      'git.resetAll': '全部重置',
+      'git.addFolder': '添加文件夹',
+      'git.resetFolder': '重置文件夹',
+      'git.selected': '已选 {count} 项',
+      'git.addSelected': '添加 {count} 项',
+      'git.resetSelected': '重置 {count} 项',
+      'git.clearSelection': '清除',
+      'git.commitMessage': '提交信息',
+      'git.commit': '提交',
+      'git.commitEmpty': '请先填写提交信息。',
+      'git.committed': '已提交 {hash}',
+      'git.push': '推送',
+      'git.pushed': '已推送。',
       'statusbar.label': '会话状态',
       'statusbar.openPath': '打开文件夹',
       'statusbar.noSession': '没有会话',
@@ -206,12 +375,14 @@ let layoutService: any = null
       'browser.deleteConfirm': '从侧边栏移除“{title}”？文件和会话都会保留。',
       'browser.deleteSession': '删除会话',
       'browser.deleteRunning': '该会话正在运行。停止其工作并从列表中移除？',
-      'browser.add': '添加工作区',
       'browser.collapseAll': '全部收起（保留运行中）',
       'browser.more': '更多',
       'browser.changeIcon': '更换图标',
-      'browser.moveTo': '移动到 {group}',
       'browser.empty': '没有工作区',
+      'browser.newGroup': '新建分组',
+      'browser.groupName': '分组名称',
+      'browser.addFolder': '添加文件夹…',
+      'browser.ungroupDrop': '拖到此处从分组中移除',
       'header.back': '返回上一个面板',
       'editor.card': '编辑器',
       'editor.cardHint': '在右侧栏中运行 Neovim、VS Code 或 noVNC 桌面应用。',
@@ -278,6 +449,7 @@ let layoutService: any = null
       'flow.prompt': '提示',
       'flow.noPrompt': '没有记录提示',
       'flow.noDetail': '没有记录详情',
+      'flow.noResult': '没有记录结果',
       'flow.pending': '待处理',
       'flow.streaming': '流式输出',
       'flow.interrupted': '已中断',
@@ -289,6 +461,30 @@ let layoutService: any = null
       'flow.task': '任务',
       'flow.selectTurn': '选择轮次',
       'flow.mock': '模拟',
+      'review.title': '审阅',
+      'review.guide': '本轮写入或编辑的文件，以及捕获的全部图片。',
+      'review.counts': '{files} 个文件 · {images} 张图片',
+      'review.turnCounts': '{files} 个文件 · {images} 张图片',
+      'review.files': '文件',
+      'review.images': '图片',
+      'review.turn': '第 {turn} 轮',
+      'review.write': '写入',
+      'review.edit': '编辑',
+      'review.patch': '补丁',
+      'review.edits': '{count} 次编辑',
+      'review.back': '返回审阅列表',
+      'review.open': '打开',
+      'review.image': '图片',
+      'review.imageOnly': '没有预览',
+      'review.truncated': '预览已在 {count} KB 处截断',
+      'review.running': '进行中',
+      'review.failed': '失败',
+      'review.empty': '还没有文件或图片',
+      'review.emptyHint': '本轮写入或编辑的文件，以及读取或捕获的图片，都会出现在这里。',
+      'review.unavailable': '无法获取产物数据',
+      'review.unavailableHint': '当前配置没有加载内置的 Trajectory 视图。',
+      'command.review': '审阅',
+      'command.reviewDetail': '本轮捕获的文件和图片',
       'command.search': '搜索子命令',
       'command.empty': '没有子命令',
       'command.noResults': '没有匹配的子命令',
@@ -471,7 +667,7 @@ let layoutService: any = null
       }
     })()
 
-    const featureConfig = { splitPanes: true, globalBar: true }
+    const featureConfig = { splitPanes: true, globalBar: true, rightbar: true, flow: true, editorTab: true, gitSplit: true }
 
     // Status line config is data, not code: segments are ids rendered in order.
     // Add a segment by extending `statusbarSegments` and `segmentNodes` below.
@@ -1487,9 +1683,12 @@ let layoutService: any = null
       const [dragPath, setDragPath] = React.useState(null)
       const [dropGroup, setDropGroup] = React.useState(null)
       const [menuFor, setMenuFor] = React.useState(null)
+      const [creatingGroup, setCreatingGroup] = React.useState(false)
+      const [groupDraft, setGroupDraft] = React.useState('')
       const [iconFor, setIconFor] = React.useState(null)
       const [renaming, setRenaming] = React.useState(null)
       const [renameDraft, setRenameDraft] = React.useState('')
+      const overlayOpen = menuFor !== null || iconFor !== null
 
       // Reveal the focused session even when its workspace was collapsed.
       React.useEffect(() => {
@@ -1551,6 +1750,45 @@ let layoutService: any = null
         }).catch(() => {})
       }
 
+      const removeFromGroup = (path) => {
+        const next = groups.map((group) => ({
+          ...group,
+          workspaces: (group.workspaces ?? []).filter((entry) => entry !== path),
+        }))
+        if (JSON.stringify(next) === JSON.stringify(groups)) return
+        setGroups(next)
+        void fetch('/dsh-enhance/groups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ groups: next }),
+        }).catch(() => {})
+      }
+
+      const createGroup = () => {
+        const name = groupDraft.trim()
+        setCreatingGroup(false)
+        setGroupDraft('')
+        if (name === '') return
+        const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'group'
+        let id = base
+        for (let n = 2; groups.some((group) => group.id === id); n += 1) id = base + '-' + n
+        const next = [...groups, { id, title: name, workspaces: [] }]
+        setGroups(next)
+        void fetch('/dsh-enhance/groups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ groups: next }),
+        }).catch(() => {})
+      }
+
+      const addFolderToGroup = (groupId) => {
+        void pickDirectory().then((path) => {
+          if (path === null) return
+          void createWorkspace(path).catch(() => {})
+          moveToGroup(path, groupId)
+        }).catch(() => {})
+      }
+
       const removeSession = (id) => {
         void archiveSession(id).catch(() => {
           if (window.confirm(t('browser.deleteRunning'))) void archiveSession(id, true).catch(() => {})
@@ -1563,6 +1801,51 @@ let layoutService: any = null
       const activeGroups = virtualGroups === false ? [] : groups
       for (const group of activeGroups) {
         for (const path of group.workspaces ?? []) groupedPaths.add(path)
+      }
+
+      const renderSession = (id, indent) => {
+        const status = statuses.get(id)
+        const isCurrent = id === currentId
+        return h('button', {
+          key: id,
+          type: 'button',
+          className: 'dsh-enhance-row',
+          'aria-current': isCurrent ? 'page' : undefined,
+          style: {
+            ...sessionRowStyle,
+            paddingLeft: (indent ? 10 : 0) + 12 + 'px',
+            ...(isCurrent
+              ? {
+                  background: 'var(--dsw-alias-bg-layer-3)',
+                  boxShadow: 'inset 2px 0 0 var(--dsw-alias-state-business-primary)',
+                }
+              : {}),
+          },
+          onClick: () => openSession(id),
+        },
+        h('span', { style: { width: '12px', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(StatusDot, { kind: statusKind(status) })),
+        h('span', { style: sessionTitleStyle }, String(sessions.byId[id]?.displayTitle ?? id)),
+        h('span', { style: timeStyle }, relativeTime(sessions.byId[id]?.updatedAt)),
+        h('span', {
+          role: 'button',
+          tabIndex: 0,
+          className: 'dsh-enhance-session-action',
+          style: sessionActionStyle,
+          title: t('browser.deleteSession'),
+          'aria-label': t('browser.deleteSession'),
+          onClick: (event) => {
+            event.stopPropagation()
+            removeSession(id)
+          },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              event.stopPropagation()
+              removeSession(id)
+            }
+          },
+        }, h(WorkspaceIcon, { name: 'trash-2', size: 13 })),
+        )
       }
 
       const renderWorkspace = (workspace, indent) => {
@@ -1676,18 +1959,6 @@ let layoutService: any = null
                       setIconFor(workspace.workspaceId)
                     },
                   }, t('browser.changeIcon')),
-                  ...activeGroups
-                    .filter((group) => !(group.workspaces ?? []).includes(workspace.path))
-                    .map((group) => h('button', {
-                      key: 'move:' + group.id,
-                      type: 'button',
-                      role: 'menuitem',
-                      style: menuItemStyle,
-                      onClick: () => {
-                        setMenuFor(null)
-                        moveToGroup(workspace.path, group.id)
-                      },
-                    }, t('browser.moveTo', { group: group.title }))),
                   h('button', {
                     type: 'button',
                     role: 'menuitem',
@@ -1743,63 +2014,25 @@ let layoutService: any = null
                 onBlur: () => setRenaming(null),
               })
             : null,
-          isCollapsed ? null : visibleSessions.map((id) => {
-                const status = statuses.get(id)
-                const isCurrent = id === currentId
-                return h('button', {
-                  key: id,
-                  type: 'button',
-                  className: 'dsh-enhance-row',
-                  'aria-current': isCurrent ? 'page' : undefined,
-                  style: {
-                    ...sessionRowStyle,
-                    paddingLeft: (indent ? 10 : 0) + 12 + 'px',
-                    ...(isCurrent
-                      ? {
-                          background: 'var(--dsw-alias-bg-layer-3)',
-                          boxShadow: 'inset 2px 0 0 var(--dsw-alias-state-business-primary)',
-                        }
-                      : {}),
-                  },
-                  onClick: () => openSession(id),
-                },
-                h('span', { style: { width: '12px', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(StatusDot, { kind: statusKind(status) })),
-                h('span', { style: sessionTitleStyle }, String(sessions.byId[id]?.displayTitle ?? id)),
-                h('span', { style: timeStyle }, relativeTime(sessions.byId[id]?.updatedAt)),
-                h('span', {
-                  role: 'button',
-                  tabIndex: 0,
-                  className: 'dsh-enhance-session-action',
-                  style: sessionActionStyle,
-                  title: t('browser.deleteSession'),
-                  'aria-label': t('browser.deleteSession'),
-                  onClick: (event) => {
-                    event.stopPropagation()
-                    removeSession(id)
-                  },
-                  onKeyDown: (event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      removeSession(id)
-                    }
-                  },
-                }, h(WorkspaceIcon, { name: 'trash-2', size: 13 })),
-                )
-              }),
+          isCollapsed ? null : visibleSessions.map((id) => renderSession(id, indent)),
         )
       }
 
+      const ungrouped = workspaces.filter((workspace) => !groupedPaths.has(workspace.path))
       const rows = []
       for (const group of activeGroups) {
         const members = (group.workspaces ?? []).map((path) => byPath.get(path)).filter((workspace) => workspace !== undefined)
-        if (members.length === 0) continue
+        const groupOverlayOpen = members.some((workspace) => menuFor === workspace.workspaceId || iconFor === workspace.workspaceId)
         rows.push(h('div', {
           key: 'group:' + group.id,
           className: 'dsh-enhance-group',
-          style: dropGroup === group.id
-            ? { ...groupStyle, outline: '1px dashed var(--dsw-alias-state-success-primary)', outlineOffset: '-2px' }
-            : groupStyle,
+          style: {
+            ...groupStyle,
+            ...(groupOverlayOpen ? { overflow: 'visible', position: 'relative', zIndex: 2 } : {}),
+            ...(dropGroup === group.id
+              ? { outline: '1px dashed var(--dsw-alias-state-success-primary)', outlineOffset: '-2px' }
+              : {}),
+          },
           onDragOver: (event) => {
             if (dragPath === null) return
             event.preventDefault()
@@ -1821,14 +2054,57 @@ let layoutService: any = null
           h('div', { className: 'dsh-enhance-row', style: { ...workspaceRowStyle, paddingLeft: '8px', position: 'relative' } },
             h('span', { style: workspaceTitleStyle }, group.title),
             h('span', { style: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' } }, String(members.length)),
+            h('button', {
+              type: 'button',
+              style: actionStyle,
+              title: t('browser.addFolder'),
+              'aria-label': t('browser.addFolder'),
+              onClick: () => addFolderToGroup(group.id),
+            }, '+'),
           ),
           members.map((workspace) => renderWorkspace(workspace, true)),
         ))
       }
-      for (const workspace of workspaces) {
-        if (groupedPaths.has(workspace.path)) continue
-        const row = renderWorkspace(workspace, false)
-        if (row !== null) rows.push(row)
+      for (const workspace of ungrouped) {
+        const sessionIds = workspace.sessionIds.filter((id) => !archived.includes(id))
+        if (sessionIds.length === 0) {
+          const row = renderWorkspace(workspace, false)
+          if (row !== null) rows.push(row)
+          continue
+        }
+        const title = workspace.title || workspace.path
+        const workspaceMatch = needle === ''
+          || title.toLowerCase().includes(needle)
+          || workspace.path.toLowerCase().includes(needle)
+        const visible = workspaceMatch
+          ? sessionIds
+          : sessionIds.filter((id) => String(sessions.byId[id]?.displayTitle ?? id).toLowerCase().includes(needle))
+        for (const id of visible) rows.push(renderSession(id, false))
+      }
+      if (dragPath !== null) {
+        rows.push(h('div', {
+          key: 'ungroup',
+          onDragOver: (event) => {
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+          },
+          onDrop: (event) => {
+            event.preventDefault()
+            const path = event.dataTransfer.getData('text/plain') || dragPath
+            setDragPath(null)
+            setDropGroup(null)
+            if (path !== null && path !== '') removeFromGroup(path)
+          },
+          style: {
+            margin: '2px 0 0',
+            padding: '6px 8px',
+            border: '1px dashed var(--dsw-alias-border-l2)',
+            borderRadius: 'var(--dsw-radius-xs)',
+            fontSize: '11px',
+            textAlign: 'center',
+            color: 'var(--dsw-alias-label-secondary)',
+          },
+        }, t('browser.ungroupDrop')))
       }
 
       return h('div', { style: browserRootStyle },
@@ -1852,12 +2128,11 @@ let layoutService: any = null
           h('button', {
             type: 'button',
             style: headerAddStyle,
-            title: t('browser.add'),
-            'aria-label': t('browser.add'),
+            title: t('browser.newGroup'),
+            'aria-label': t('browser.newGroup'),
             onClick: () => {
-              void pickDirectory().then((path) => {
-                if (path !== null) void createWorkspace(path).catch(() => {})
-              }).catch(() => {})
+              setCreatingGroup(true)
+              setGroupDraft('')
             },
           }, '+'),
         ),
@@ -1869,8 +2144,27 @@ let layoutService: any = null
           'aria-label': t('browser.search'),
           onChange: (event) => setQuery(event.target.value),
         }),
-        h('div', { style: browserListStyle },
-          rows.length === 0 ? h('div', { style: browserEmptyStyle }, t('browser.empty')) : rows,
+        h('div', { style: overlayOpen ? { ...browserListStyle, overflowY: 'visible' } : browserListStyle },
+          creatingGroup
+            ? h('input', {
+                style: searchStyle,
+                value: groupDraft,
+                autoFocus: true,
+                placeholder: t('browser.groupName'),
+                'aria-label': t('browser.groupName'),
+                onChange: (event) => setGroupDraft(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Escape') {
+                    setCreatingGroup(false)
+                    setGroupDraft('')
+                    return
+                  }
+                  if (event.key === 'Enter') createGroup()
+                },
+                onBlur: () => setCreatingGroup(false),
+              })
+            : null,
+          rows.length === 0 && !creatingGroup ? h('div', { style: browserEmptyStyle }, t('browser.empty')) : rows,
         ),
       )
     }
@@ -1881,6 +2175,7 @@ let layoutService: any = null
 
     const EDITOR_ID = '@local/dsh-enhance/editor'
     const EDITOR_API = '/dsh-enhance/editors'
+    const REVIEW_ID = '@local/dsh-enhance/review'
     const editorPaneStyle = {
       display: 'flex',
       flexDirection: 'column',
@@ -2291,6 +2586,10 @@ let layoutService: any = null
         ['customLeftbar', t('settings.customLeftbar'), t('settings.customLeftbarHint')],
         ['globalBar', t('settings.globalBar'), t('settings.globalBarHint')],
         ['statusbar', t('settings.statusbar'), t('settings.statusbarHint')],
+        ['rightbar', t('settings.rightbar'), t('settings.rightbarHint')],
+        ['flow', t('settings.flow'), t('settings.flowHint')],
+        ['editorTab', t('settings.editorTab'), t('settings.editorTabHint')],
+        ['gitSplit', t('settings.gitSplit'), t('settings.gitSplitHint')],
         ['virtualGroups', t('settings.virtualGroups'), t('settings.virtualGroupsHint')],
         ['splitPanes', t('settings.splitPanes'), t('settings.splitPanesHint')],
       ]
@@ -2401,14 +2700,6 @@ let layoutService: any = null
       const t = ctx.locale.bind(NS)
 
       ctx.effect(() => {
-        const style = document.createElement('style')
-        style.dataset.dshEnhance = 'rightbar-focus'
-        style.textContent = '[data-sidebar-right-panel]:focus-within{box-shadow:inset 0 0 0 2px var(--dsw-alias-state-success-primary,#2ea043);}'
-        document.head.appendChild(style)
-        return () => style.remove()
-      }, 'dsh-enhance: rightbar focus ring')
-
-      ctx.effect(() => {
         const remember = () => {
           const id = ctx.layout.panelInfo.getSnapshot().activePanelId
           if (id !== null) lastPanelId = id
@@ -2442,73 +2733,6 @@ let layoutService: any = null
         }, SettingsPage)),
         'dsh-enhance: settings',
       )
-
-      ctx.effect(() => ctx.sidebarRightTabs.register({
-        id: EDITOR_ID,
-        kind: 'editor',
-        multiple: true,
-        keepMounted: true,
-        title: () => t('editor.title'),
-        guide: [{
-          id: 'editor',
-          order: 10,
-          title: () => t('editor.card'),
-          description: () => t('editor.cardHint'),
-        }],
-      }), 'dsh-enhance: editor tab type')
-      ctx.effect(
-        () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-          name: 'sidebar.right.pane.tab',
-          key: EDITOR_ID,
-          locale: NS,
-        }, EditorBody)),
-        'dsh-enhance: editor tab body',
-      )
-
-      ctx.effect(
-        () => ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'dsh-enhance.flow',
-          order: 20,
-          locale: NS,
-          label: () => t('flow.title'),
-          children: {
-            'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
-          },
-        }, FlowView)),
-        'dsh-enhance: flow view',
-      )
-
-      // New Sessions open on Flow. The Conversation store reads its view
-      // preference from localStorage when it is created, so write it as soon
-      // as the Session appears in the catalog.
-      ctx.effect(() => {
-        const sessions = ctx.sessions
-        const seen = new Set<string>()
-        let ready = false
-        const apply = (): void => {
-          const state: any = sessions.list.getSnapshot()
-          if (state === null || typeof state !== 'object' || state.phase !== 'ready') return
-          const ids = Array.isArray(state.ids) ? state.ids : []
-          if (!ready) {
-            for (const id of ids) {
-              if (typeof id !== 'string' || id === '') continue
-              seen.add(id)
-              if (state.byId?.[id]?.blank === true) preferFlowView(id)
-            }
-            ready = true
-            return
-          }
-          for (const id of ids) {
-            if (typeof id !== 'string' || id === '') continue
-            const isNew = !seen.has(id)
-            seen.add(id)
-            if (isNew || state.byId?.[id]?.blank === true) preferFlowView(id)
-          }
-        }
-        apply()
-        return sessions.list.subscribe(apply)
-      }, 'dsh-enhance: flow default view')
 
       const inGlobal = (target) => target !== undefined && target !== null
         && typeof target.closest === 'function'
@@ -2602,7 +2826,10 @@ let layoutService: any = null
             }),
             options: async () => [
               { id: 'terminal', label: t('command.terminal'), detail: t('command.terminalDetail'), group: { name: 'open', label: t('command.groupOpen') } },
-              { id: 'editor', label: t('command.editor'), detail: t('command.editorDetail'), group: { name: 'open', label: t('command.groupOpen') } },
+              ...(featureConfig.editorTab === false ? [] : [
+                { id: 'editor', label: t('command.editor'), detail: t('command.editorDetail'), group: { name: 'open', label: t('command.groupOpen') } },
+              ]),
+              { id: 'review', label: t('command.review'), detail: t('command.reviewDetail'), group: { name: 'open', label: t('command.groupOpen') } },
               { id: 'status', label: t('command.status'), detail: t('command.statusDetail'), group: { name: 'host', label: t('command.groupHost') } },
               { id: 'config', label: t('command.config'), detail: t('command.configDetail'), group: { name: 'host', label: t('command.groupHost') } },
             ],
@@ -2618,6 +2845,10 @@ let layoutService: any = null
               }
               if (option.id === 'editor') {
                 sidebarRight.openTab('editor')
+                return
+              }
+              if (option.id === 'review') {
+                sidebarRight.openTab('review')
                 return
               }
               return submit(session, `/enhance ${option.id}`)
@@ -2662,26 +2893,213 @@ let layoutService: any = null
           .catch(() => {})
       }
 
+      const applySettings = (settings) => {
+        if (ctx.fiber?.uid === null) return
+        featureConfig.splitPanes = settings.splitPanes !== false
+        featureConfig.globalBar = settings.globalBar !== false
+        featureConfig.rightbar = settings.rightbar !== false
+        featureConfig.flow = settings.flow !== false
+        featureConfig.editorTab = settings.editorTab !== false
+        featureConfig.gitSplit = settings.gitSplit !== false
+
+        // The shell registers before the optional views: one failing view must
+        // not take the statusbar and leftbar down with it.
+        const segments = settings.statusbarSegments !== null && typeof settings.statusbarSegments === 'object'
+          ? settings.statusbarSegments
+          : {}
+        statusbarStore.set({
+          enabled: settings.statusbar !== false,
+          left: Array.isArray(segments.left) ? segments.left : ['session'],
+          center: Array.isArray(segments.center) ? segments.center : ['cwd'],
+          right: Array.isArray(segments.right) ? segments.right : ['status', 'time'],
+        })
+        if (settings.customLeftbar !== false) registerBrowser(settings)
+
+        if (featureConfig.rightbar) {
+          ctx.effect(() => {
+            const style = document.createElement('style')
+            style.dataset.dshEnhance = 'rightbar-focus'
+            style.textContent = '[data-sidebar-right-panel]:focus-within{box-shadow:inset 0 0 0 2px var(--dsw-alias-state-success-primary,#2ea043);}'
+            document.head.appendChild(style)
+            return () => style.remove()
+          }, 'dsh-enhance: rightbar focus ring')
+        }
+
+        if (featureConfig.editorTab) {
+          ctx.effect(() => ctx.sidebarRightTabs.register({
+            id: EDITOR_ID,
+            kind: 'editor',
+            multiple: true,
+            keepMounted: true,
+            title: () => t('editor.title'),
+            guide: [{
+              id: 'editor',
+              order: 10,
+              title: () => t('editor.card'),
+              description: () => t('editor.cardHint'),
+            }],
+          }), 'dsh-enhance: editor tab type')
+          ctx.effect(
+            () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+              name: 'sidebar.right.pane.tab',
+              key: EDITOR_ID,
+              locale: NS,
+            }, EditorBody)),
+            'dsh-enhance: editor tab body',
+          )
+        }
+
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: REVIEW_ID,
+          kind: 'review',
+          multiple: false,
+          keepMounted: true,
+          title: () => t('review.title'),
+          guide: [{
+            id: 'review',
+            order: 20,
+            title: () => t('review.title'),
+            description: () => t('review.guide'),
+          }],
+        }), 'dsh-enhance: review tab type')
+        ctx.effect(
+          () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: REVIEW_ID,
+            locale: NS,
+            inject: (sessionId) => ({
+              loadImage: (attachment) => {
+                const service = ctx.get('uiConversation')
+                if (service === undefined || typeof service.imageUrl !== 'function') {
+                  return Promise.reject(new Error('image service unavailable'))
+                }
+                return service.imageUrl(sessionId, attachment)
+              },
+            }),
+          }, ReviewView)),
+          'dsh-enhance: review tab body',
+        )
+
+        if (featureConfig.flow) {
+          ctx.effect(
+            () => ctx.slots.inject('conversation.view', () => ctx.slots.register({
+              name: 'conversation.view',
+              id: 'dsh-enhance.flow',
+              order: 20,
+              locale: NS,
+              label: () => t('flow.title'),
+            }, FlowView)),
+            'dsh-enhance: flow view',
+          )
+
+          // New Sessions open on Flow. The Conversation store reads its view
+          // preference from localStorage when it is created, so write it as soon
+          // as the Session appears in the catalog.
+          ctx.effect(() => {
+            const sessions = ctx.sessions
+            const seen = new Set<string>()
+            let ready = false
+            const apply = (): void => {
+              const state: any = sessions.list.getSnapshot()
+              if (state === null || typeof state !== 'object' || state.phase !== 'ready') return
+              const ids = Array.isArray(state.ids) ? state.ids : []
+              if (!ready) {
+                for (const id of ids) {
+                  if (typeof id !== 'string' || id === '') continue
+                  seen.add(id)
+                  if (state.byId?.[id]?.blank === true) preferFlowView(id)
+                }
+                ready = true
+                return
+              }
+              for (const id of ids) {
+                if (typeof id !== 'string' || id === '') continue
+                const isNew = !seen.has(id)
+                seen.add(id)
+                if (isNew || state.byId?.[id]?.blank === true) preferFlowView(id)
+              }
+            }
+            apply()
+            return sessions.list.subscribe(apply)
+          }, 'dsh-enhance: flow default view')
+        }
+
+        // Own the conversation shell only while the focused Session sits in a
+        // Git repository; shadowing at a lower priority restores it otherwise.
+        if (featureConfig.gitSplit) {
+          ctx.effect(() => {
+            let dispose = null
+            let checkedCwd = null
+            let present = false
+            let token = 0
+            const sync = () => {
+              const state = ctx.sessions.list.getSnapshot()
+              if (state === null || typeof state !== 'object' || state.phase !== 'ready') return
+              const current = (Object.values(state.byId ?? {}) as any[])
+                .find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
+              // A global panel unmounts the conversation: keep the last answer
+              // instead of tearing the split down and rebuilding it on return.
+              if (current === undefined) {
+                if ((state.ids?.length ?? 0) === 0) {
+                  token += 1
+                  checkedCwd = ''
+                  present = false
+                  if (dispose !== null) {
+                    dispose()
+                    dispose = null
+                  }
+                }
+                return
+              }
+              const cwd = typeof current?.cwd === 'string' ? current.cwd : ''
+              if (cwd === checkedCwd) return
+              checkedCwd = cwd
+              const mine = ++token
+              const settle = (found) => {
+                if (mine !== token || found === present) return
+                present = found
+                if (found) {
+                  if (dispose === null) {
+                    dispose = ctx.slots.inject('main.conversation', () => ctx.slots.register({
+                      name: 'main.conversation',
+                      priority: -1,
+                      locale: NS,
+                      inject: () => ({
+                        toggleSidebar: () => ctx.sidebarRight.toggleExpanded(),
+                      }),
+                    }, GitSplit))
+                  }
+                } else if (dispose !== null) {
+                  dispose()
+                  dispose = null
+                }
+              }
+              if (cwd === '') {
+                settle(false)
+                return
+              }
+              void fetch('/dsh-enhance/git?op=repo&cwd=' + encodeURIComponent(cwd))
+                .then((response) => response.json())
+                .then((data) => settle(typeof data?.root === 'string'))
+                .catch(() => {
+                  checkedCwd = null
+                  settle(false)
+                })
+            }
+            sync()
+            const off = ctx.sessions.list.subscribe(sync)
+            return () => {
+              off()
+              if (dispose !== null) dispose()
+            }
+          }, 'dsh-enhance: git split')
+        }
+      }
+
       void fetch('/dsh-enhance/config')
         .then((response) => response.json())
-        .then((config) => {
-          const settings = config !== null && typeof config === 'object' ? config : {}
-          featureConfig.splitPanes = settings.splitPanes !== false
-          featureConfig.globalBar = settings.globalBar !== false
-          const segments = settings.statusbarSegments !== null && typeof settings.statusbarSegments === 'object'
-            ? settings.statusbarSegments
-            : {}
-          statusbarStore.set({
-            enabled: settings.statusbar !== false,
-            left: Array.isArray(segments.left) ? segments.left : ['session'],
-            center: Array.isArray(segments.center) ? segments.center : ['cwd'],
-            right: Array.isArray(segments.right) ? segments.right : ['status', 'time'],
-          })
-          if (settings.customLeftbar !== false) registerBrowser(settings)
-        })
-        .catch(() => {
-          registerBrowser({})
-        })
+        .catch(() => ({}))
+        .then((config) => applySettings(config !== null && typeof config === 'object' ? config : {}))
     }
 
     export { apply, inject }

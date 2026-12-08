@@ -1,7 +1,7 @@
 [
   {
-    "id": "linear-added-feefccad-40d0-4656-9810-2948de851db2",
-    "title": "FAN-1376 · Gamehub: Hit the target game",
+    "id": "linear-added-e1afbdcf-94f4-4a4e-b38e-7091614109f0",
+    "title": "FAN-1432 · Gamehub: research and build an AI flow that generates higher-quality game assets",
     "body": "Added to gamehub.",
     "kind": "linear",
     "source": "dsh-linear",
@@ -11,22 +11,67 @@
         "label": "Open board"
       }
     ],
-    "createdAt": "2026-11-19T16:50:32.867Z",
+    "createdAt": "2026-12-01T02:59:40.110Z",
+    "read": false
+  },
+  {
+    "id": "linear-added-b7a626a3-0bc2-4993-859a-803808fa7f6d",
+    "title": "FAN-1423 · Gamehub: games can't load uploaded asset images after the switch to Cloudflare R2",
+    "body": "Added to fzgame-arcade.",
+    "kind": "linear",
+    "source": "dsh-linear",
+    "actions": [
+      {
+        "id": "open-board",
+        "label": "Open board"
+      }
+    ],
+    "createdAt": "2026-11-27T02:50:51.671Z",
+    "read": false
+  },
+  {
+    "id": "linear-added-3f0cd547-bd87-41bb-8422-85ba6127b566",
+    "title": "FAN-1422 · Gamehub: research Kahoot game types and write specs + gameplay for Gamehub versions",
+    "body": "Added to gamehub.",
+    "kind": "linear",
+    "source": "dsh-linear",
+    "actions": [
+      {
+        "id": "open-board",
+        "label": "Open board"
+      }
+    ],
+    "createdAt": "2026-11-27T02:31:51.679Z",
+    "read": false
+  },
+  {
+    "id": "linear-added-c0d924c6-73b4-4512-81ac-2a444663a25b",
+    "title": "FAN-1374 · Gamehub: games fail to load when the game settings JSON in the play URL is too large",
+    "body": "Added to gamehub.",
+    "kind": "linear",
+    "source": "dsh-linear",
+    "actions": [
+      {
+        "id": "open-board",
+        "label": "Open board"
+      }
+    ],
+    "createdAt": "2026-11-25T03:18:49.024Z",
     "read": true
   },
   {
-    "id": "linear-added-5a76261c-9bb9-48c6-9d0d-42651cda95b9",
-    "title": "FAN-1381 · Game: Spot the difference",
-    "body": "Added to gamehub.",
+    "id": "linear-turn-f434d22c-6eaa-4266-a8b2-d426912c3cc3",
+    "title": "Turn 2 ready · cycles-14",
+    "body": "Branch cycles-14 is at 32aafc0 in /Users/tuevo/Projects/fanzeal/gamehub/fzgame-arcade. Not merged into main. After merge: Republish the memory-game pack (version 3 -> 4). No migrations. Existing instances keep playing: their faces/labels arrays are unchanged, and the board now uses the configured face count (2-8 pairs). The earlier spot-the-difference (4), guess-the-image (3), and bounce-battle (4) republishes are already done. Review: git diff main...cycles-14. Merge: git checkout main && git merge --no-ff cycles-14.",
     "kind": "linear",
     "source": "dsh-linear",
     "actions": [
       {
-        "id": "open-board",
+        "id": "open-review",
         "label": "Open board"
       }
     ],
-    "createdAt": "2026-11-19T16:33:33.495Z",
+    "createdAt": "2026-11-21T01:50:36.531Z",
     "read": true
   }
 ]

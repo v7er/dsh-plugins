@@ -1,10 +1,11 @@
 # AGENTS.md — DSH plugins workspace
 
-Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, five independent plugin packages, no root `package.json`.
+Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, six independent plugin packages, no root `package.json`.
 
 | Package | Entry | Language today |
 | --- | --- | --- |
 | `dsh-enhance` | `src/index.ts`, `src/client.ts` | TypeScript, built by Vite |
+| `dsh-fashlight` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-linear` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-notification` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `simsa` | `index.js` | JavaScript (legacy) |
@@ -43,6 +44,7 @@ Install only from this list. Node built-ins (`node:*`) are always allowed and ar
 | `@types/node` | dev | Node types |
 | `@types/react` | dev | React types |
 | `@xyflow/react` | dev | 2026-11-19: realtime turn graph canvas in the Flow view; MIT, bundled into the client |
+| `shiki` | dev | 2026-12-08: syntax highlighting for the Git split file and diff views; MIT, all bundled languages, inlined into the client |
 | `react` | host-provided | DSH client runtime; never install |
 | `@deepseek-ai/dsh-*` | host-provided | DSH plugin API; never install |
 
@@ -87,7 +89,7 @@ After large code changes: `trail build .`. Save a hard-won fact: `trail note "<l
 Every plugin exposes its actions as one Host slash command with subcommands. The Web GUI's `/` menu lists it automatically; the menu itself needs no client code.
 
 - Register through `ctx.inject(['commands'], ...)`, never a hard `inject` entry. A headless composition has no registry and must still load.
-- One command per plugin, named after the plugin: `/enhance`, `/linear`, `/notify`, `/stats`, `/simsa`.
+- One command per plugin, named after the plugin: `/enhance`, `/fashlight`, `/linear`, `/notify`, `/stats`, `/simsa`.
 - `input.hint` lists the subcommands: `'<status|sync|tasks>'`.
 - The registry has no subcommand concept. Everything after the name arrives as `rawInput`; parse it yourself.
 - Return `{ kind: 'success' | 'error', text }`. Never throw for user input.
@@ -135,7 +137,7 @@ Client popup, only when the plugin has a client half:
 ```bash
 cd /Users/tuevo/.dsh/plugins
 (cd dsh-enhance && npx tsc --noEmit && npm run build)
-for p in dsh-linear dsh-notification turn-stats; do (cd $p && npx tsc --noEmit); done
+for p in dsh-fashlight dsh-linear dsh-notification turn-stats; do (cd $p && npx tsc --noEmit); done
 ```
 
 Every converted package carries `"typecheck": "tsc --noEmit"`. A `.ts` entry also needs a load check from the profile directory, which exercises exports resolution, the symlink, and Node type stripping:

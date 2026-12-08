@@ -9,6 +9,10 @@
   },
   "virtualGroups": true,
   "splitPanes": true,
+  "rightbar": true,
+  "flow": true,
+  "editorTab": true,
+  "gitSplit": true,
   "editors": [
     {
       "id": "nvim",

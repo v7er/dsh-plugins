@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Fashlight board",
+    "description": "Projects, cycles, and issues in a local board; start an agent session per issue and review its commit before it lands.",
+    "detail": "docs/DETAIL.md"
+  }
+}

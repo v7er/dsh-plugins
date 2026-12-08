@@ -1,2 +1,5 @@
 node_modules
 fashlight.db
+fashlight.db-wal
+fashlight.db-shm
+config.json

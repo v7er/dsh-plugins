@@ -1,1 +1,10 @@
 .tmp
+
+# Runtime databases (SQLite + WAL sidecars)
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Local editor settings
+.claude/settings.local.json

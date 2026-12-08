@@ -3,3 +3,7 @@ node_modules
 flow.db
 flow.db-wal
 flow.db-shm
+config.json
+badges.json
+groups.json
+decorators.json

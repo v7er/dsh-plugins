@@ -1,6 +1,6 @@
 /**
- * Assert-based self-check for the Host routes. It never launches Obsidian:
- * the open route is only exercised with a vault name that does not exist.
+ * Assert-based self-check for the Host routes. It reads status only; it never
+ * starts or stops the container.
  */
 import { strict as assert } from 'node:assert'
 import { apply } from './index.ts'
@@ -46,12 +46,18 @@ const call = async (path, method = 'GET', payload = {}) => {
 
 const status = await call('/dsh-obsidiant/status')
 assert.equal(status.status, 200)
-assert.equal(typeof status.body.app, 'boolean')
-assert.ok(Array.isArray(status.body.vaults))
+assert.equal(typeof status.body.docker, 'boolean')
+assert.equal(typeof status.body.image, 'boolean')
+assert.equal(typeof status.body.running, 'boolean')
+assert.equal(status.body.mode, 'vnc')
 assert.equal(typeof status.body.url, 'string')
+assert.ok(status.body.vault === null || typeof status.body.vault.name === 'string')
 
-const rejected = await call('/dsh-obsidiant/open', 'POST', { vault: '__dsh_obsidiant_selftest_missing__' })
-assert.equal(rejected.status, 400)
-assert.match(rejected.body.error, /Unknown vault/)
+const wrongMethod = await call('/dsh-obsidiant/start', 'GET')
+assert.equal(wrongMethod.status, 405)
 
-console.log('selftest ok', JSON.stringify({ app: status.body.app, vaults: status.body.vaults.length }))
+console.log('selftest ok', JSON.stringify({
+  docker: status.body.docker,
+  image: status.body.image,
+  vault: status.body.vault?.name ?? null,
+}))

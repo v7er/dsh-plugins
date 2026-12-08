@@ -1,19 +1,28 @@
 # Obsidian
 
-Open Obsidian from the left sidebar, right after Linear, and embed a web vault in the right sidebar.
+Obsidian runs in a Linux container on this Mac and streams into the right sidebar through noVNC. The desktop app is never launched.
 
 ## What it does
 
-- **Sidebar entry** — an Obsidian icon in the global panel list, order 25, so it sits directly after Linear (order 20). Selecting it opens the Obsidian panel.
-- **Desktop launch** — opening the panel posts to the Host, which runs `open "obsidian://open?vault=<name>"` (or `open -a Obsidian` when no vault is known). Nothing is spawned when Obsidian is missing; the panel says so.
-- **Vaults** — the Host reads `~/Library/Application Support/obsidian/obsidian.json`, so the panel knows every vault and defaults to the most recently opened one. `config.json` `vault` pins a different one.
-- **Right sidebar tab** — the right sidebar's add menu lists **Obsidian** (guide order 30). Its tab shows the same panel, with the app's keyboard and focus behaviour unchanged.
-- **Web vault** — set `config.json` `url` to a rendered vault (Obsidian Publish, a static Quartz site, or a self-hosted web vault). The panel and the tab then embed that URL in an iframe, with **Open on desktop** and **Open in browser** beside it. A site that sends `X-Frame-Options` will refuse the frame; the browser link still works.
-- **Slash command** — `/obsidiant status` lists the app, vault names, the active vault, and the mode. `/obsidiant open [vault]` opens the app on that vault.
+- **Sidebar entry** — an Obsidian icon in the global panel list, order 25, directly after Linear (order 20). Selecting it starts the stream if it is not up and shows the pane; the right sidebar tab starts it the same way.
+- **Right sidebar tab** — the right sidebar's add menu lists **Obsidian** (guide order 30). The tab hosts the same stream in an iframe.
+- **Container** — `dsh-obsidian:1.15.1` runs Debian, Xvfb at 900×1100, x11vnc on the container loopback, noVNC on port 6080, and the Obsidian arm64 build. Only `127.0.0.1:6080` is published.
+- **Vault** — the most recently opened vault from `~/Library/Application Support/obsidian/obsidian.json` (or `config.json` `vault`) is bind-mounted read-write at `/vault/<name>` and registered for Obsidian at container start, so the app opens it instead of the first-run chooser. Container files are written as your Mac user.
+- **State** — the app's config lives in `dsh-obsidiant/.data`, bind-mounted at `/data`. Stopping keeps it; `docker rm dsh-obsidiant` resets it.
+- **Slash command** — `/obsidiant status`, `/obsidiant start`, `/obsidiant stop`.
 
-## Why not a live embed of the desktop app
+## Build the image once
 
-Obsidian is a native Electron app with no web UI. It cannot be iframed. The two honest options are the desktop launch this plugin does by default, or streaming a virtual display through noVNC, which needs Xvfb, x11vnc and websockify and makes every keystroke lag. The configured `url` covers the real embed case when a web-rendered vault exists.
+```bash
+cd /Users/tuevo/.dsh/plugins/dsh-obsidiant/docker
+docker build --platform linux/arm64 -t dsh-obsidian:1.15.1 .
+```
+
+The status card and the Host both name this command when the image is missing. Rebuild after changing `docker/Dockerfile`, `docker/entrypoint.sh`, or the Obsidian version.
+
+## Why a container
+
+Obsidian is a native Cocoa app on macOS; Xvfb hosts X11 programs only, so the Mac build cannot run inside noVNC. The Linux build in a container is the honest way to get Obsidian into a pane, and it keeps the Mac desktop untouched. A whole-desktop VNC into the Mac was the alternative: it needs Screen Sharing enabled and shows the entire desktop, not just Obsidian.
 
 ## Config
 
@@ -26,12 +35,17 @@ Obsidian is a native Electron app with no web UI. It cannot be iframed. The two 
 }
 ```
 
-- `vault` — vault name (folder name) to open. Empty uses the most recently opened vault.
-- `url` — web vault to embed instead of launching the desktop app.
+- `vault` — vault name to open. Empty uses the most recently opened vault.
+- `url` — optional `http(s)` web vault. When set, the pane embeds it instead of starting the container.
 
 ## Routes
 
-- `GET /dsh-obsidiant/status` → `{ app, vaults: [{ name, path }], vault, url }`
-- `POST /dsh-obsidiant/open` → `{ ok: true }`; body `{ vault?: string }`
+- `GET /dsh-obsidiant/status` → `{ docker, image, running, mode, url, vault }`
+- `POST /dsh-obsidiant/start` → `{ ok: true, url }`; starts or reuses the container and waits for port 6080
+- `POST /dsh-obsidiant/stop` → `{ ok: true }`
 
-The open route validates the requested vault against the discovered list before launching, so a request cannot ask `open` to run anything else.
+## Limits
+
+- Two Obsidian instances on one vault (the Mac app and this one) rewrite `.obsidian/workspace.json` independently; the last writer wins. Close one of them for heavy editing.
+- Software rendering: fine for notes, not for large canvas views.
+- The image is arm64-only because OrbStack on this Mac is arm64. An Intel Mac needs `linux/amd64` and the amd64 tarball.

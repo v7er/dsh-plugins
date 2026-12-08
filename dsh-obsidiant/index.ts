@@ -1,9 +1,11 @@
 /**
- * dsh-obsidiant Host half: reports the Obsidian app and its vaults, and opens a
- * vault on the desktop. The browser half renders and calls these two routes.
+ * dsh-obsidiant Host half: runs Obsidian in a Linux container rendered by
+ * Xvfb and streamed by noVNC, and exposes it on loopback. The desktop app is
+ * never launched; the browser half only iframes port 6080.
  */
-import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,13 +13,17 @@ import { fileURLToPath } from 'node:url'
 export const name = '@local/dsh-obsidiant'
 export const inject = ['webServer']
 
-const APP_PATH = '/Applications/Obsidian.app'
+const CONTAINER = 'dsh-obsidiant'
+const IMAGE = 'dsh-obsidian:1.15.1'
+const PORT = 6080
+const NOVNC = `http://127.0.0.1:${PORT}/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000`
+const DOCKER_CANDIDATES = ['/usr/local/bin/docker', '/opt/homebrew/bin/docker', '/usr/bin/docker']
 const VAULT_INDEX = join(homedir(), 'Library', 'Application Support', 'obsidian', 'obsidian.json')
 
 interface PluginConfig {
-  /** Vault name opened when the request names none. Empty means the first known vault. */
+  /** Vault name to open; empty means the most recently opened vault. */
   vault: string
-  /** Web vault URL; empty opens the desktop app instead of embedding. */
+  /** Web vault URL that replaces the container; empty means noVNC. */
   url: string
 }
 
@@ -27,10 +33,13 @@ interface Vault {
 }
 
 interface Status {
-  app: boolean
-  vaults: Vault[]
-  vault?: string
+  docker: boolean
+  image: boolean
+  running: boolean
+  mode: 'vnc' | 'web'
   url: string
+  vault: Vault | null
+  error?: string
 }
 
 interface HttpRequest {
@@ -99,16 +108,33 @@ function readJson(req: HttpRequest): Promise<Record<string, unknown>> {
   })
 }
 
+function findDocker(): string | undefined {
+  const known = DOCKER_CANDIDATES.find((candidate) => existsSync(candidate))
+  if (known !== undefined) return known
+  try {
+    const found = execFileSync('/usr/bin/which', ['docker'], { encoding: 'utf8' }).trim()
+    return found === '' ? undefined : found
+  } catch {
+    return undefined
+  }
+}
+
+function run(command: string, args: string[], timeout = 30_000): Promise<{ ok: boolean; out: string; err: string }> {
+  return new Promise((resolve) => {
+    execFile(command, args, { timeout, encoding: 'utf8' }, (error, stdout, stderr) => {
+      resolve({ ok: error === null, out: stdout ?? '', err: stderr ?? '' })
+    })
+  })
+}
+
 /** Vaults as Obsidian itself lists them, newest first. A missing or broken index is not an error. */
 function readVaults(): Vault[] {
-  const raw = (() => {
-    try {
-      return readFileSync(VAULT_INDEX, 'utf8')
-    } catch {
-      return ''
-    }
-  })()
-  if (raw === '') return []
+  let raw = ''
+  try {
+    raw = readFileSync(VAULT_INDEX, 'utf8')
+  } catch {
+    return []
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -129,29 +155,32 @@ function readVaults(): Vault[] {
   return rows.map(({ name, path }) => ({ name, path }))
 }
 
-function resolveVault(vaults: Vault[], configured: string): string | undefined {
-  if (configured !== '') return vaults.some((vault) => vault.name === configured) ? configured : undefined
-  return vaults[0]?.name
+function resolveVault(vaults: Vault[], configured: string): Vault | null {
+  if (configured !== '') return vaults.find((vault) => vault.name === configured) ?? null
+  return vaults[0] ?? null
 }
 
-/** Open the app, or the vault through its URL scheme. macOS only; other platforms say so. */
-function launchObsidian(vault: string | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (process.platform !== 'darwin') {
-      reject(new Error('Opening Obsidian is supported on macOS only.'))
-      return
+function portOpen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: '127.0.0.1', port })
+    const done = (open: boolean) => {
+      socket.removeAllListeners()
+      socket.destroy()
+      resolve(open)
     }
-    const target = vault === undefined ? ['-a', 'Obsidian'] : [`obsidian://open?vault=${encodeURIComponent(vault)}`]
-    execFile('/usr/bin/open', target, { timeout: 10_000 }, (error) => {
-      if (error === null) resolve()
-      else reject(error)
-    })
+    socket.setTimeout(500, () => done(false))
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
   })
 }
 
 export function apply(ctx: HostContext): void {
   const here = dirname(fileURLToPath(import.meta.url))
   const configPath = join(here, 'config.json')
+  const dataDir = join(here, '.data')
+  const dockerPath = findDocker()
+  let dockerCheckedAt = 0
+  let dockerReady = false
 
   const readConfig = (): PluginConfig => {
     try {
@@ -166,79 +195,181 @@ export function apply(ctx: HostContext): void {
     }
   }
 
-  const status = (): Status => {
-    const vaults = readVaults()
+  const docker = (args: string[], timeout?: number) => {
+    if (dockerPath === undefined) return Promise.resolve({ ok: false, out: '', err: 'docker not found' })
+    return run(dockerPath, args, timeout)
+  }
+
+  const dockerAvailable = async (): Promise<boolean> => {
+    if (dockerPath === undefined) return false
+    if (Date.now() - dockerCheckedAt < 5_000) return dockerReady
+    const result = await docker(['version', '--format', '{{.Server.Version}}'], 5_000)
+    dockerReady = result.ok
+    dockerCheckedAt = Date.now()
+    return dockerReady
+  }
+
+  const containerRunning = async (): Promise<boolean> => {
+    const result = await docker(['inspect', '-f', '{{.State.Running}}', CONTAINER], 5_000)
+    return result.ok && result.out.trim() === 'true'
+  }
+
+  const status = async (): Promise<Status> => {
     const config = readConfig()
-    // Only http(s) may reach the iframe: a javascript: URL in config.json would
-    // otherwise run in the page that hosts the plugin.
-    const url = /^https?:\/\//u.test(config.url) ? config.url : ''
+    const vault = resolveVault(readVaults(), config.vault)
+    const webUrl = /^https?:\/\//u.test(config.url) ? config.url : ''
+    const available = await dockerAvailable()
+    const running = available ? await containerRunning() : false
     return {
-      app: existsSync(APP_PATH),
-      vaults,
-      vault: resolveVault(vaults, config.vault),
-      url,
+      docker: available,
+      image: available ? (await docker(['image', 'inspect', IMAGE], 5_000)).ok : false,
+      running,
+      mode: webUrl === '' ? 'vnc' : 'web',
+      url: webUrl !== '' ? webUrl : running ? NOVNC : '',
+      vault,
     }
   }
 
-  const open = async (requested: string): Promise<void> => {
-    const vaults = readVaults()
-    const vault = requested !== '' ? requested : resolveVault(vaults, readConfig().vault)
-    if (vault !== undefined && !vaults.some((entry) => entry.name === vault)) {
-      throw new Error(`Unknown vault: ${vault}`)
+  // One start at a time: the sidebar pane and the rightbar tab may both ask.
+  let starting: Promise<string> | null = null
+
+  const doStart = async (): Promise<string> => {
+    const config = readConfig()
+    if (/^https?:\/\//u.test(config.url)) return config.url
+    if (!(await dockerAvailable())) throw new Error('Docker is not running. Start OrbStack or Docker Desktop.')
+    if (!(await docker(['image', 'inspect', IMAGE], 5_000)).ok) {
+      throw new Error(`Image ${IMAGE} is missing. Build it: docker build -t ${IMAGE} ${join(here, 'docker')}`)
     }
-    await launchObsidian(vault)
+    const vault = resolveVault(readVaults(), config.vault)
+    if (vault === null) throw new Error('No Obsidian vault found. Open Obsidian once on this Mac to register one.')
+    if (vault.name.includes(':')) throw new Error(`Vault name "${vault.name}" contains ":", which Docker volume syntax cannot mount.`)
+    if (await containerRunning()) return NOVNC
+    if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true })
+
+    // The vault keeps its own folder name inside the container so Obsidian
+    // shows the real vault name rather than the mount point.
+    const mountedVault = `/vault/${vault.name}`
+
+    // Recreate every time: the vault and the host user are fixed at run time.
+    await docker(['rm', '-f', CONTAINER], 15_000)
+    const uid = process.getuid?.()
+    const gid = process.getgid?.()
+    const args = [
+      'run', '-d', '--name', CONTAINER,
+      ...(uid !== undefined && gid !== undefined ? ['--user', `${uid}:${gid}`] : []),
+      '--platform', 'linux/arm64',
+      '--shm-size', '512m',
+      '-p', `127.0.0.1:${PORT}:${PORT}`,
+      '-e', 'HOME=/data',
+      '-e', `OBSIDIAN_VAULT=${mountedVault}`,
+      '-v', `${dataDir}:/data`,
+      '-v', `${vault.path}:${mountedVault}`,
+      '-l', 'dsh-obsidiant=1',
+      IMAGE,
+    ]
+    const result = await docker(args, 60_000)
+    if (!result.ok) throw new Error(result.err.trim() || 'docker run failed')
+
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      // A TCP connect is not enough: noVNC's static page must answer too.
+      if (await portOpen(PORT)) {
+        try {
+          const page = await fetch(`http://127.0.0.1:${PORT}/vnc.html`)
+          if (page.ok) return NOVNC
+        } catch {
+          // websockify is still coming up
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    throw new Error('noVNC did not start; run docker logs dsh-obsidiant')
+  }
+
+  const start = (): Promise<string> => {
+    if (starting === null) {
+      starting = doStart().finally(() => { starting = null })
+    }
+    return starting
+  }
+
+  const stop = async (): Promise<void> => {
+    await docker(['stop', CONTAINER], 20_000)
   }
 
   const runCommand = async (rawInput: string) => {
     const parts = rawInput.trim().split(/\s+/).filter((part) => part !== '')
     const sub = parts[0] ?? 'status'
     if (sub === 'status') {
-      const state = status()
-      const vaults = state.vaults.map((vault) => vault.name).join(', ') || 'none'
+      const state = await status()
       return {
         kind: 'success' as const,
-        text: `Obsidian ${state.app ? 'installed' : 'not installed'}; vaults: ${vaults}; active: ${state.vault ?? 'none'}; ${state.url === '' ? 'desktop app' : `embedding ${state.url}`}.`,
+        text: `docker: ${state.docker ? 'up' : 'down'}; image: ${state.image ? 'present' : 'missing'}; running: ${state.running ? 'yes' : 'no'}; vault: ${state.vault?.name ?? 'none'}.`,
       }
     }
-    if (sub === 'open') {
-      await open(parts.slice(1).join(' '))
-      return { kind: 'success' as const, text: 'Opened Obsidian on your desktop.' }
+    if (sub === 'start') {
+      const url = await start()
+      return { kind: 'success' as const, text: `Obsidian is streaming at ${url}` }
     }
-    return { kind: 'error' as const, text: 'Subcommands: status, open [vault]' }
+    if (sub === 'stop') {
+      await stop()
+      return { kind: 'success' as const, text: 'Stopped the Obsidian container.' }
+    }
+    return { kind: 'error' as const, text: 'Subcommands: status, start, stop' }
   }
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/dsh-obsidiant/status',
-    handler: (_req, res) => {
-      sendJson(res, 200, status())
+    handler: async (_req, res) => {
+      try {
+        sendJson(res, 200, await status())
+      } catch (error) {
+        sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+      }
     },
   }), 'dsh-obsidiant: status route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
-    path: '/dsh-obsidiant/open',
+    path: '/dsh-obsidiant/start',
     handler: async (req, res) => {
       if (req.method !== 'POST') {
         sendJson(res, 405, { error: 'method not allowed' })
         return
       }
       try {
-        const body = await readJson(req)
-        await open(typeof body.vault === 'string' ? body.vault : '')
+        await readJson(req)
+        sendJson(res, 200, { ok: true, url: await start() })
+      } catch (error) {
+        sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }), 'dsh-obsidiant: start route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-obsidiant/stop',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      try {
+        await stop()
         sendJson(res, 200, { ok: true })
       } catch (error) {
         sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
       }
     },
-  }), 'dsh-obsidiant: open route')
+  }), 'dsh-obsidiant: stop route')
 
   // Optional: a headless composition has no command registry, and the plugin still works.
   ctx.inject(['commands'], (scope) => {
     scope.effect(() => scope.commands.register({
       name: 'obsidiant',
-      description: 'Open Obsidian, or report the app and its vaults',
-      input: { hint: '<status|open [vault]>' },
+      description: 'Start, stop, or report the containerized Obsidian view',
+      input: { hint: '<status|start|stop>' },
       handler: ({ rawInput }) => runCommand(rawInput),
     }), 'dsh-obsidiant: /obsidiant command')
   })

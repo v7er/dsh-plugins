@@ -26,6 +26,8 @@ window.__ModuleLoader__.load({
       'noImage': 'Image {image} is missing. Build it once: docker build -t {image} on the plugin docker folder.',
       'failed': 'Could not start Obsidian.',
       'checking': 'Checking…',
+      'retry': 'Retry',
+      'refresh': 'Refresh the stream',
       'openInBrowser': 'Open in browser',
       'webVault': 'Web vault',
     }
@@ -43,6 +45,8 @@ window.__ModuleLoader__.load({
       'noImage': '镜像 {image} 不存在。先在插件 docker 目录执行：docker build -t {image} .',
       'failed': '无法启动 Obsidian。',
       'checking': '检查中…',
+      'retry': '重试',
+      'refresh': '刷新画面',
       'openInBrowser': '在浏览器中打开',
       'webVault': '网页仓库',
     }
@@ -68,6 +72,7 @@ window.__ModuleLoader__.load({
       .dsho-chip:disabled { opacity: .6; cursor: not-allowed; }
       .dsho-chip:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
       .dsho-glyph { color: var(--dsw-alias-label-secondary); }
+      .dsho-actions { display: flex; align-items: center; gap: 8px; }
     `
 
     function ObsidianIcon({ size }) {
@@ -84,6 +89,7 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
+      const [nonce, setNonce] = React.useState(0)
       const autoStarted = React.useRef(false)
 
       const refresh = React.useCallback(async () => {
@@ -96,6 +102,13 @@ window.__ModuleLoader__.load({
           setError(failure instanceof Error ? failure.message : String(failure))
         }
       }, [])
+
+      // Reload the noVNC frame and re-read the Host state without touching DSH.
+      const retry = React.useCallback(async () => {
+        setError(null)
+        setNonce((value) => value + 1)
+        await refresh()
+      }, [refresh])
 
       const call = React.useCallback(async (action) => {
         setBusy(true)
@@ -129,7 +142,16 @@ window.__ModuleLoader__.load({
 
       if (status === null) {
         return h('div', { className: 'dsho-pane dsho-center' },
-          h('div', { className: 'dsho-meta' }, error ?? t('checking')))
+          h('div', { className: 'dsho-card' },
+            h('span', { className: 'dsho-glyph' }, h(ObsidianIcon, { size: 36 })),
+            h('div', { className: 'dsho-name' }, t('title')),
+            h('div', { className: error === null ? 'dsho-meta' : 'dsho-error', role: error === null ? undefined : 'alert' },
+              error ?? t('checking')),
+            h('button', {
+              type: 'button',
+              className: 'dsho-chip',
+              onClick: () => { void retry() },
+            }, t('retry'))))
       }
 
       const vaultName = status.vault !== null && typeof status.vault === 'object' ? status.vault.name : ''
@@ -140,6 +162,14 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsho-glyph' }, h(ObsidianIcon, { size: 16 })),
             h('span', { className: 'dsho-title' }, t('title')),
             vaultName !== '' ? h('span', { className: 'dsho-vault', title: vaultName }, vaultName) : null,
+            h('button', {
+              type: 'button',
+              className: 'dsho-chip',
+              title: t('refresh'),
+              'aria-label': t('refresh'),
+              disabled: busy,
+              onClick: () => { void retry() },
+            }, '↻'),
             status.mode === 'vnc'
               ? h('button', {
                 type: 'button',
@@ -156,6 +186,7 @@ window.__ModuleLoader__.load({
             }, t('openInBrowser'))),
           error !== null ? h('div', { className: 'dsho-error', role: 'alert' }, error) : null,
           h('iframe', {
+            key: 'frame-' + nonce,
             className: 'dsho-frame',
             src: status.url,
             title: t('title'),
@@ -178,12 +209,19 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'dsho-meta' }, t('vault').replace('{vault}', vaultName))
             : null,
           reason !== null ? h('div', { className: 'dsho-error', role: 'alert' }, reason) : null,
-          h('button', {
-            type: 'button',
-            className: 'dsho-btn',
-            disabled: busy || status.docker !== true || status.image !== true || status.vault === null,
-            onClick: () => { void call('start') },
-          }, busy ? t('starting') : t('start'))))
+          h('div', { className: 'dsho-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsho-btn',
+              disabled: busy,
+              onClick: () => { void call('start') },
+            }, busy ? t('starting') : t('start')),
+            h('button', {
+              type: 'button',
+              className: 'dsho-chip',
+              disabled: busy,
+              onClick: () => { void retry() },
+            }, t('retry')))))
     }
 
     function apply(ctx) {

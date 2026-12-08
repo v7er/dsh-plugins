@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
       'error.noDevice': 'No microphone found. Plug one in, then press Check microphone.',
       'error.transcribe': 'Could not read that phrase: {message}',
       'notice.nothing': 'Nothing was heard. Hold Space, speak, then release.',
+      'notice.busy': 'The previous reply is still running. Press Space to interrupt it first.',
     }
 
     const zh = {
@@ -92,6 +93,7 @@ window.__ModuleLoader__.load({
       'error.noDevice': '未找到麦克风。接入后请点“检查麦克风”。',
       'error.transcribe': '无法识别这句话：{message}',
       'notice.nothing': '没有听到内容。按住空格说话，然后松开。',
+      'notice.busy': '上一条回复还在进行中。先按空格打断它。',
     }
 
     const CSS = `
@@ -689,7 +691,10 @@ window.__ModuleLoader__.load({
       }
 
       async function run(payload) {
-        if (phase !== 'idle' || busy.current) return
+        if (busy.current) {
+          setNotice(t('notice.busy'))
+          return
+        }
         busy.current = true
         setNotice(null)
         setPhase('thinking')
@@ -802,6 +807,8 @@ window.__ModuleLoader__.load({
       }, [t])
 
       /** Send everything heard as one turn. */
+      const turnsRef = React.useRef([])
+      turnsRef.current = turns
       const submitLive = React.useCallback(async () => {
         if (submitting.current || busy.current) return
         const text = heard.current.trim()
@@ -812,12 +819,12 @@ window.__ModuleLoader__.load({
           heard.current = ''
           setLive('')
           append('user', text)
-          const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
+          const history = turnsRef.current.map((turn) => ({ role: turn.role, content: turn.text }))
           await run({ text, history })
         } finally {
           submitting.current = false
         }
-      }, [turns])
+      }, [])
 
       /** Push-to-talk: holding Space records, releasing sends. */
       const beginTalk = React.useCallback(async () => {
@@ -826,7 +833,7 @@ window.__ModuleLoader__.load({
         // sentences are dropped, and the turn stops generating.
         speechOff.current = true
         stopSpeaking()
-        abort.current?.abort()
+        if (busy.current) abort.current?.abort()
         abort.current = null
         setStreaming(false)
         setNotice(null)

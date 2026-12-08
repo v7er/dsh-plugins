@@ -102,3 +102,21 @@ export function parseUnifiedDiff(text: string): DiffRow[] {
   }
   return rows
 }
+
+/**
+ * Flag draft lines that have no matching line left in the original.
+ * Occurrence-counted, so a reordered line is not marked; only insertions are.
+ * @param original - file text before editing.
+ * @param draft - file text being edited.
+ * @returns one flag per draft line, in order.
+ */
+export function addedLines(original: string, draft: string): boolean[] {
+  const remaining = new Map<string, number>()
+  for (const line of original.split('\n')) remaining.set(line, (remaining.get(line) ?? 0) + 1)
+  return draft.split('\n').map((line) => {
+    const count = remaining.get(line) ?? 0
+    if (count === 0) return true
+    remaining.set(line, count - 1)
+    return false
+  })
+}

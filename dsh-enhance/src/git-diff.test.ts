@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diffSides, parseUnifiedDiff } from './git-diff.ts'
+import { addedLines, diffSides, parseUnifiedDiff } from './git-diff.ts'
 import { parseNameStatusZ, parseNumstatZ } from './git-tree.ts'
 
 test('diff rows carry old and new line numbers across hunks', () => {
@@ -61,4 +61,10 @@ test('diff sides map context and their own lines', () => {
   assert.deepEqual(sides.old.lines, ['a', 'b', 'd'])
   assert.deepEqual([...sides.next.rowLine], [[1, 0], [3, 1], [4, 2]])
   assert.deepEqual([...sides.old.rowLine], [[1, 0], [2, 1], [4, 2]])
+})
+
+test('added lines are occurrence-matched against the original', () => {
+  assert.deepEqual(addedLines('a\nb\na\n', 'a\nb\na\nc\n'), [false, false, false, true, false])
+  assert.deepEqual(addedLines('a\nb\n', 'x\na\nb\n'), [true, false, false, false])
+  assert.deepEqual(addedLines('x\n', 'y\n'), [true, false])
 })

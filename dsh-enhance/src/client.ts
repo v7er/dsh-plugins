@@ -2,7 +2,6 @@ import React from 'react'
 import { FlowView } from './flow-view'
 import { GitSplit } from './git-view'
 import { ReviewView } from './review-view'
-import { preferFlowView } from './flow-preference'
 
 const h: any = React.createElement
 const NS = 'dshEnhance'
@@ -62,7 +61,11 @@ let layoutService: any = null
       'git.fileTab': 'File',
       'git.edit': 'Edit',
       'git.save': 'Save',
+      'git.wrap': 'Wrap',
+      'git.nowrap': 'No wrap',
       'git.cancel': 'Cancel',
+      'git.undo': 'Undo',
+      'git.redo': 'Redo',
       'git.saved': 'Saved.',
       'git.discardEdits': 'Discard unsaved changes?',
       'git.noChanges': 'No changed files.',
@@ -74,7 +77,6 @@ let layoutService: any = null
       'git.binary': 'Binary file, not shown.',
       'git.tooLarge': 'File is larger than 512 KB, not shown.',
       'git.refresh': 'Refresh history and changes',
-      'git.sidebar': 'Toggle right sidebar',
       'git.status.M': 'Modified',
       'git.status.A': 'Added',
       'git.status.D': 'Deleted',
@@ -114,6 +116,10 @@ let layoutService: any = null
       'git.committed': 'Committed {hash}',
       'git.push': 'Push',
       'git.pushed': 'Pushed.',
+      'git.fetch': 'Fetch',
+      'git.fetched': 'Fetched.',
+      'git.refreshShort': 'Refresh',
+      'git.views': 'Conversation views',
       'statusbar.label': 'Session status',
       'statusbar.openPath': 'Open folder',
       'statusbar.noSession': 'No session',
@@ -307,7 +313,11 @@ let layoutService: any = null
       'git.fileTab': '文件',
       'git.edit': '编辑',
       'git.save': '保存',
+      'git.wrap': '自动换行',
+      'git.nowrap': '不换行',
       'git.cancel': '取消',
+      'git.undo': '撤销',
+      'git.redo': '重做',
       'git.saved': '已保存。',
       'git.discardEdits': '放弃未保存的更改？',
       'git.noChanges': '没有更改的文件。',
@@ -319,7 +329,6 @@ let layoutService: any = null
       'git.binary': '二进制文件，不显示。',
       'git.tooLarge': '文件超过 512 KB，不显示。',
       'git.refresh': '刷新历史和更改',
-      'git.sidebar': '切换右侧栏',
       'git.status.M': '已修改',
       'git.status.A': '已添加',
       'git.status.D': '已删除',
@@ -359,6 +368,10 @@ let layoutService: any = null
       'git.committed': '已提交 {hash}',
       'git.push': '推送',
       'git.pushed': '已推送。',
+      'git.fetch': '获取',
+      'git.fetched': '已获取。',
+      'git.refreshShort': '刷新',
+      'git.views': '对话视图',
       'statusbar.label': '会话状态',
       'statusbar.openPath': '打开文件夹',
       'statusbar.noSession': '没有会话',
@@ -2991,37 +3004,6 @@ let layoutService: any = null
             }, FlowView)),
             'dsh-enhance: flow view',
           )
-
-          // New Sessions open on Flow. The Conversation store reads its view
-          // preference from localStorage when it is created, so write it as soon
-          // as the Session appears in the catalog.
-          ctx.effect(() => {
-            const sessions = ctx.sessions
-            const seen = new Set<string>()
-            let ready = false
-            const apply = (): void => {
-              const state: any = sessions.list.getSnapshot()
-              if (state === null || typeof state !== 'object' || state.phase !== 'ready') return
-              const ids = Array.isArray(state.ids) ? state.ids : []
-              if (!ready) {
-                for (const id of ids) {
-                  if (typeof id !== 'string' || id === '') continue
-                  seen.add(id)
-                  if (state.byId?.[id]?.blank === true) preferFlowView(id)
-                }
-                ready = true
-                return
-              }
-              for (const id of ids) {
-                if (typeof id !== 'string' || id === '') continue
-                const isNew = !seen.has(id)
-                seen.add(id)
-                if (isNew || state.byId?.[id]?.blank === true) preferFlowView(id)
-              }
-            }
-            apply()
-            return sessions.list.subscribe(apply)
-          }, 'dsh-enhance: flow default view')
         }
 
         // Own the conversation shell only while the focused Session sits in a
@@ -3065,7 +3047,11 @@ let layoutService: any = null
                       priority: -1,
                       locale: NS,
                       inject: () => ({
-                        toggleSidebar: () => ctx.sidebarRight.toggleExpanded(),
+                        // The split draws the View tabs itself; the shipped header
+                        // slot belongs to the shell entry this one shadows.
+                        views: (ctx.slots.entries?.('conversation.view') ?? [])
+                          .filter((entry) => typeof entry.options.id === 'string')
+                          .map((entry) => ({ id: entry.options.id, label: entry.options.label ?? entry.options.id })),
                       }),
                     }, GitSplit))
                   }

@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildFlowGraph, shellDetailBody, type FlowInput } from './flow-graph.ts'
 import { MOCK_FLOW_SNAPSHOT, MOCK_FLOW_TODOS } from './flow-mock.ts'
-import { CONVERSATION_STORE_KEY, FLOW_VIEW_ID, preferFlowView } from './flow-preference.ts'
 
 const t = (key: string, params?: Record<string, string | number>): string =>
   params === undefined ? key : `${key}:${JSON.stringify(params)}`
@@ -457,26 +456,3 @@ test('running turn has no final response node', () => {
   assert.equal(graph.nodes.some((node) => node.kind === 'response'), false)
 })
 
-test('new sessions default to the Flow view without losing a draft', () => {
-  const store = new Map<string, string>()
-  const storage = {
-    getItem: (key: string): string | null => store.get(key) ?? null,
-    setItem: (key: string, value: string): void => { store.set(key, value) },
-  }
-  const key = `${CONVERSATION_STORE_KEY}.session-1`
-
-  preferFlowView('session-1', storage)
-  assert.deepEqual(JSON.parse(store.get(key) ?? '{}'), { draft: '', view: FLOW_VIEW_ID, viewRequest: null })
-
-  store.set(key, JSON.stringify({ draft: { text: 'keep me', references: [] }, view: null, viewRequest: null }))
-  preferFlowView('session-1', storage)
-  assert.deepEqual(JSON.parse(store.get(key) ?? '{}'), {
-    draft: { text: 'keep me', references: [] },
-    view: FLOW_VIEW_ID,
-    viewRequest: null,
-  })
-
-  store.set(key, JSON.stringify({ draft: '', view: 'chat', viewRequest: null }))
-  preferFlowView('session-1', storage)
-  assert.equal(JSON.parse(store.get(key) ?? '{}').view, 'chat')
-})

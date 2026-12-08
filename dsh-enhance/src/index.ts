@@ -5,7 +5,7 @@
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import { createServer as createHttpServer, request } from 'node:http'
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -880,6 +880,63 @@ export function apply(ctx: any, config: any = {}) {
         }
         const realRoot = realpathSync(repo.root)
 
+        // Ref changes (commit, checkout, merge) push immediately; the client's
+        // poll stays as the fallback for outside working-tree edits.
+        if (req.method === 'GET' && op === 'watch') {
+          const gitDir = (await runGit(repo.root, ['rev-parse', '--absolute-git-dir'])).trim()
+          let timer: ReturnType<typeof setTimeout> | null = null
+          const notify = (): void => {
+            if (timer !== null) return
+            timer = setTimeout(() => {
+              timer = null
+              try {
+                res.write('data: changed\n\n')
+              } catch {
+                // The close handler owns cleanup.
+              }
+            }, 120)
+          }
+          let watcher: ReturnType<typeof watch>
+          try {
+            watcher = watch(gitDir, { recursive: true }, (_event, filename) => {
+              const name = typeof filename === 'string' ? filename : ''
+              // `git status` may rewrite its index; waking on that would loop.
+              if (name.startsWith('index') || name.endsWith('.lock')) return
+              notify()
+            })
+          } catch {
+            sendJson(res, 200, { root: null })
+            return
+          }
+          res.writeHead(200, {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          })
+          res.write('retry: 2000\n\n')
+          const heartbeat = setInterval(() => {
+            try {
+              res.write(': ping\n\n')
+            } catch {
+              // The close handler owns cleanup.
+            }
+          }, 25_000)
+          let closed = false
+          req.on('close', () => {
+            if (closed) return
+            closed = true
+            clearInterval(heartbeat)
+            if (timer !== null) clearTimeout(timer)
+            try {
+              watcher.close()
+            } catch {
+              // Already gone with the workspace.
+            }
+          })
+          return
+        }
+
         // Writes run only for a resolved repository, with no shell and no
         // user-supplied flags; the commit message and the edited file body are
         // the only free text, and every path stays under the root.
@@ -942,6 +999,11 @@ export function apply(ctx: any, config: any = {}) {
             const output = await runGit(repo.root, ['push'], 60_000)
             const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
             sendJson(res, 200, { ok: true, message })
+            return
+          }
+          if (op === 'fetch') {
+            await runGit(repo.root, ['fetch'], 60_000)
+            sendJson(res, 200, { ok: true })
             return
           }
           if (op === 'merge') {

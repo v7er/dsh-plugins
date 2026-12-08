@@ -7,6 +7,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Window** — a floating panel in the bottom-right of the app. Collapse it to a title bar, or close it and reopen from the chip that replaces it.
 - **Header status** — two icons carry the machine state and show their detail on hover or focus: the Ollama server (ready, model missing, unreachable) and the microphone (allowed, not asked, blocked, no device). A speaker button mutes replies and a Clear button empties the conversation.
 - **Hold Space to talk** — press and hold Space, or hold the round microphone button. Words appear as you speak; releasing sends the turn. Space is ignored while you type in a field, when the window is collapsed, or combined with a modifier.
+- **Interrupt** — pressing Space while the reply is still being generated or spoken stops it at once: playback ends, sentences already queued are dropped, and the turn stops generating. The partial reply stays in the transcript and the microphone opens immediately, so barge-in needs no second gesture.
 - **Live transcript** — a quiet gap of about 0.65 s closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`, so the text paints while the key is still held.
 - **State strip** — the line above the input animates: a level-reactive wave while you hold, three travelling dots while the reply is pending, a wave again while the reply is spoken.
 - **Bubbles** — your words sit on the right in a tinted bubble, the assistant's on the left on the plain surface. A live line is dashed. The transcript area scrolls on its own.
@@ -69,7 +70,8 @@ Phonon leaves a silence floor of ~15 LSB against the audio model's ~50, and spea
 - One turn at a time per window; a second press is ignored while a turn runs.
 - The clip is capped at 12 MB, about four minutes of 16 kHz mono WAV.
 - Chat history is kept in the window and sent back each turn, capped at eight turns. It is not saved across reloads.
-- Speech is half-duplex: while a reply is playing the microphone frames are ignored, so the model never hears itself. Talking over the reply is not supported; wait for the audio to end, or mute it.
+- Speech is half-duplex only in the sense that a held key stops it first: pressing Space interrupts, then records. Talking without pressing Space is not captured.
+- An interrupt keeps whatever text had already streamed. The transcript shows a shorter reply, and the model is not told it was cut off.
 - Holding Space while the previous turn is still running is ignored, so a second turn cannot overwrite the first.
 - Speech is sentence-at-a-time. The first sentence can start about 0.1 s after it is generated, but the model must finish a sentence before it is queued.
 - The model is a 2B audio model. Expect good short answers and weak long reasoning.

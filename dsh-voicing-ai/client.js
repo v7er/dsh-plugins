@@ -517,6 +517,7 @@ window.__ModuleLoader__.load({
       const busy = React.useRef(false)
       const submitting = React.useRef(false)
       const holdRef = React.useRef(false)
+      const speechOff = React.useRef(false)
 
       const append = React.useCallback((role, text) => {
         setTurns((current) => [...current.slice(-19), { role, text }])
@@ -648,8 +649,10 @@ window.__ModuleLoader__.load({
                 body: JSON.stringify({ text }),
               })
               if (!response.ok) continue
+              const body = await response.arrayBuffer()
+              if (speechOff.current) continue
               const rate = Number(response.headers.get('x-sample-rate')) || 24000
-              enqueuePcm(new Uint8Array(await response.arrayBuffer()), rate)
+              enqueuePcm(new Uint8Array(body), rate)
             } catch {
               // a missing voice must not cost the reply
             }
@@ -694,6 +697,7 @@ window.__ModuleLoader__.load({
         abort.current = controller
         let started = false
         spoken.current = ''
+        speechOff.current = false
         setStreaming(false)
         try {
           await streamTurn(payload, (event) => {
@@ -707,14 +711,16 @@ window.__ModuleLoader__.load({
               } else {
                 patchLast(event.text)
               }
-              spoken.current += event.text
-              flushSentences(false)
+              if (!speechOff.current) {
+                spoken.current += event.text
+                flushSentences(false)
+              }
             } else if (event.kind === 'done') {
               if (!started) {
                 started = true
                 append('assistant', event.text ?? '')
               }
-              flushSentences(true)
+              if (!speechOff.current) flushSentences(true)
             } else if (event.kind === 'error') {
               throw new Error(event.error)
             }
@@ -816,6 +822,13 @@ window.__ModuleLoader__.load({
       /** Push-to-talk: holding Space records, releasing sends. */
       const beginTalk = React.useCallback(async () => {
         if (capture.current !== null) return
+        // Speaking is interruptible: the reply stops mid-sentence, its remaining
+        // sentences are dropped, and the turn stops generating.
+        speechOff.current = true
+        stopSpeaking()
+        abort.current?.abort()
+        abort.current = null
+        setStreaming(false)
         setNotice(null)
         heard.current = ''
         setLive('')

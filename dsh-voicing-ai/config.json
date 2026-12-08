@@ -3,5 +3,7 @@
   "model": "lfm3-audio",
   "language": "en",
   "keepAlive": "10m",
-  "voice": "female-american-english"
+  "voice": "female-american-english",
+  "speechModel": "phonon",
+  "speechVoice": "default"
 }

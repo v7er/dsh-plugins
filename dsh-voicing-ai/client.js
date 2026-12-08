@@ -691,6 +691,7 @@ window.__ModuleLoader__.load({
       }
 
       function stopSpeaking() {
+        speechJobs.current = []
         for (const source of sources.current) {
           try {
             source.stop()
@@ -703,22 +704,44 @@ window.__ModuleLoader__.load({
         playhead.current = 0
       }
 
-      /** Say one chunk. A failure stays silent rather than breaking the turn. */
-      const speak = React.useCallback(async (text) => {
-        if (!voiceRef.current || text.trim() === '') return
+      /**
+       * Speech is synthesized one sentence at a time, in order. Two requests in
+       * flight can resolve out of order, and playing sentence 3 before sentence 2
+       * sounds like scrambled noise, so the queue is strictly sequential.
+       */
+      const speechJobs = React.useRef([])
+      const speechBusy = React.useRef(false)
+      const drainSpeech = React.useCallback(async () => {
+        if (speechBusy.current) return
+        speechBusy.current = true
         try {
-          const response = await fetch(`${API}/speak`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ text }),
-          })
-          if (!response.ok) return
-          const rate = Number(response.headers.get('x-sample-rate')) || 24000
-          enqueuePcm(new Uint8Array(await response.arrayBuffer()), rate)
-        } catch {
-          // a missing voice must not cost the reply
+          while (speechJobs.current.length > 0) {
+            const text = speechJobs.current.shift()
+            if (!voiceRef.current) continue
+            try {
+              const response = await fetch(`${API}/speak`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ text }),
+              })
+              if (!response.ok) continue
+              const rate = Number(response.headers.get('x-sample-rate')) || 24000
+              enqueuePcm(new Uint8Array(await response.arrayBuffer()), rate)
+            } catch {
+              // a missing voice must not cost the reply
+            }
+          }
+        } finally {
+          speechBusy.current = false
         }
       }, [])
+
+      /** Queue one sentence; it is spoken after everything queued before it. */
+      const speak = React.useCallback((text) => {
+        if (!voiceRef.current || text.trim() === '') return
+        speechJobs.current.push(text)
+        void drainSpeech()
+      }, [drainSpeech])
 
       /** Split streamed text into sentences so speech starts before the reply ends. */
       function flushSentences(final) {

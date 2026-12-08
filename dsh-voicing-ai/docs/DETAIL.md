@@ -10,7 +10,7 @@ A pinned window inside DeepSeek Harness that gives you a voice turn against a lo
 - **Auto-close** — 5 s of real quiet closes the microphone on its own, and the chip counts it down. The clock pauses for the whole turn and for the spoken reply, so thinking and talking never count as silence; it restarts the moment you speak again. One hold of Space is enough for any number of turns.
 - **Hands-free** — press ● once. The microphone stays open, words appear as you speak, and 2 s of quiet sends the turn. Press ■ to stop listening; anything already on the line is sent first.
 - **Clear chat** — the header button drops every turn and the live line, and aborts the turn in flight.
-- **Spoken replies** — each finished sentence of the reply is synthesized by the same model through `/v1/audio/speech` and queued for playback, so speech starts before the reply ends. 🔊 mutes and stops playback.
+- **Spoken replies** — each finished sentence is synthesized through `/v1/audio/speech` and queued in sentence order, so speech starts before the reply ends. 🔊 mutes and stops playback.
 - **Live transcript** — while recording, a quiet gap of about 0.85 s after speech closes a phrase and sends it to `POST /dsh-voicing-ai/transcribe`. The text appears under "You" as you keep talking, with a pulsing dot for the phrase still open.
 - **Send** — 1.5 s without a voiced frame, a tap of Space, or ■ sends the accumulated text as one turn. Noise alone never resets that clock, because only frames above the learned threshold count as voice. The turn route is text-only in that path; the audio is not re-transcribed, so nothing is duplicated.
 - **Level meter** — a thin bar at the bottom of the microphone strip moves with the input. A flat bar means the device is open but silent, which is the difference between "the microphone is not capturing" and "nothing was said".
@@ -38,6 +38,8 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 | `language` | `en` | Language hint passed to the transcription route. |
 | `systemPrompt` | short spoken answers | Instructions for the chat turn. |
 | `keepAlive` | `10m` | How long Ollama keeps the model loaded between turns. |
+| `speechModel` | `phonon` | Model that speaks the reply. Leave empty to use the audio model. |
+| `speechVoice` | `default` | Voice name for `speechModel`. |
 
 ## Routes
 
@@ -56,6 +58,15 @@ Edit `config.json` beside `index.ts`. The plugin reloads it on every turn.
 5. The reply is relayed to the window as SSE `delta` events.
 
 While the device is open, the same transcription route is called per phrase so text lands before the user stops talking. A phrase is sent only when it holds at least 0.35 s of audio, and at most three phrases wait in the queue, so a slow machine drops captions rather than falling minutes behind.
+
+## Voice quality
+
+The audio model hears well and speaks roughly: `lfm3-audio:latest` ships as a 4-bit (`nvfp4`) build, and its speech carries a codec hiss that a 4-bit audio codec cannot avoid. Ears and mouth are therefore separate models by default:
+
+- **Ears** — `model` (`lfm3-audio`) for `/v1/audio/transcriptions`.
+- **Mouth** — `speechModel` (`phonon`, 104 MB, Gradium 31M English) for `/v1/audio/speech`.
+
+Phonon leaves a silence floor of ~15 LSB against the audio model's ~50, and speaks a 2.5 s sentence in about 170 ms. If `speechModel` is not installed the Host logs a warning and falls back to the audio model's own voice, so the window keeps talking. Set `speechModel` to an empty string to always use the audio model.
 
 ## Limits
 

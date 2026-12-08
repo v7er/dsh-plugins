@@ -31,6 +31,8 @@ interface VoicingConfig {
   systemPrompt: string
   keepAlive: string
   voice: string
+  speechModel: string
+  speechVoice: string
 }
 
 function readConfig(): VoicingConfig {
@@ -49,6 +51,10 @@ function readConfig(): VoicingConfig {
     systemPrompt: text(raw.systemPrompt, SYSTEM_PROMPT),
     keepAlive: text(raw.keepAlive, '10m'),
     voice: text(raw.voice, 'female-american-english'),
+    // Ears and mouth are separate jobs: the audio model hears well but speaks
+    // through a 4-bit codec, while a purpose-built TTS model speaks cleanly.
+    speechModel: text(raw.speechModel, 'phonon'),
+    speechVoice: text(raw.speechVoice, 'default'),
   }
 }
 
@@ -92,12 +98,12 @@ function pcmPayload(wav: Buffer): { pcm: Buffer; rate: number } | undefined {
   return { pcm: wav.subarray(marker + 8), rate }
 }
 
-/** One spoken sentence, as raw 16-bit mono PCM. */
-async function synthesize(config: VoicingConfig, text: string, signal: AbortSignal): Promise<{ pcm: Buffer; rate: number }> {
+/** Ask one model for one sentence and return the PCM it produced. */
+async function say(config: VoicingConfig, model: string, voice: string, text: string, signal: AbortSignal): Promise<{ pcm: Buffer; rate: number }> {
   const response = await fetch(`${config.ollamaUrl}/v1/audio/speech`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: config.model, input: text, voice: config.voice }),
+    body: JSON.stringify({ model, input: text, voice }),
     signal,
   })
   if (!response.ok) throw new Error(`speech failed: HTTP ${response.status} ${await response.text()}`)
@@ -105,6 +111,22 @@ async function synthesize(config: VoicingConfig, text: string, signal: AbortSign
   const payload = pcmPayload(wav)
   if (payload === undefined) throw new Error('speech returned no PCM payload')
   return payload
+}
+
+/**
+ * One spoken sentence, as raw 16-bit mono PCM. The speech model is tried first;
+ * when it is not installed the audio model answers in its own voice, which is
+ * rougher but keeps the window talking.
+ */
+async function synthesize(config: VoicingConfig, text: string, signal: AbortSignal): Promise<{ pcm: Buffer; rate: number }> {
+  if (config.speechModel !== '' && config.speechModel !== config.model) {
+    try {
+      return await say(config, config.speechModel, config.speechVoice, text, signal)
+    } catch (error) {
+      console.warn(`[voicing] ${config.speechModel} unavailable, falling back to ${config.model}`, error)
+    }
+  }
+  return say(config, config.model, config.voice, text, signal)
 }
 
 /** Build the multipart body Ollama's transcription route expects, without a form library. */

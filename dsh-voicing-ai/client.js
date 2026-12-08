@@ -1,8 +1,8 @@
 /**
- * Voicing AI browser half: the pinned window and the microphone turn.
+ * Voicing AI browser half: the pinned window, push-to-talk, and the reply stream.
  *
- * The Host owns transcription and the reply stream; this module records a clip,
- * posts it, and paints the text as it arrives.
+ * The Host owns transcription and the reply stream; this module records while
+ * Space is held, paints words as they are heard, and speaks the reply back.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-voicing-ai',
@@ -14,112 +14,84 @@ window.__ModuleLoader__.load({
 
     const en = {
       'meta.title': 'Voicing AI',
-      'meta.description': 'Talk to a local LFM3-Audio model through Ollama. Transcripts and replies appear in a pinned window.',
+      'meta.description': 'Talk to a local audio model through Ollama. Speech is transcribed as you hold Space and replies are spoken back.',
       'window.title': 'Voicing',
-      'window.close': 'Close voicing window',
       'window.clear': 'Clear chat',
       'window.mute': 'Mute replies',
       'window.unmute': 'Speak replies',
       'window.collapse': 'Collapse',
       'window.expand': 'Expand',
-      'status.checking': 'Checking Ollama…',
-      'status.ready': 'Ready',
-      'status.offline': 'Ollama offline',
+      'window.close': 'Close voicing window',
+      'status.ready': 'Ollama ready · {model}',
+      'status.offline': 'Ollama is not reachable',
       'status.missingHint': 'Run: ollama pull {model}',
-      'status.listening': 'Listening. Pause to send.',
-      'activity.listening': 'Listening',
-      'activity.listeningIn': 'Listening · closes in {seconds}s',
-      'activity.noSignal': 'No sound from the microphone',
-      'activity.holding': 'Hold to open the microphone: {seconds}s',
-      'notice.nothing': 'Nothing captured yet. Speak first, then tap Space to send.',
-      'notice.hold': 'Hold Space for 0.5 s to open the microphone.',
-      'error.transcribe': 'Could not read that phrase: {message}',
-      'activity.talking': 'Talking. Press Space to send.',
-      'activity.speech': 'Hearing you',
-      'activity.waiting': 'Sending in {seconds}s',
-      'activity.sending': 'Sending',
-      'activity.thinking': 'Thinking',
-      'activity.replying': 'Replying',
-      'activity.speaking': 'Speaking',
-      'status.thinking': 'Thinking…',
-      'mic.start': 'Start recording',
-      'mic.stop': 'Stop and send',
-      'text.placeholder': 'Speak, or type here and press Enter.',
-      'text.send': 'Send',
-      'text.you': 'You',
-      'text.assistant': 'Voicing',
-      'empty.title': 'Nothing said yet',
-      'empty.hint': 'Press the microphone and talk. Words appear as you speak; pause for 2.5 s and the turn sends itself.',
-      'error.mic': 'Microphone unavailable: {message}',
-      'error.noDevice': 'No microphone found. Plug one in, then press Check microphone.',
-      'mic.label': 'Microphone',
-      'mic.granted': 'Allowed',
-      'mic.prompt': 'Not asked yet',
-      'mic.denied': 'Blocked',
-      'mic.unsupported': 'Not available in this client',
-      'mic.insecure': 'Needs a secure origin',
-      'mic.unknown': 'Unknown',
-      'mic.check': 'Check microphone',
+      'status.checking': 'Checking Ollama…',
+      'mic.granted': 'Microphone allowed',
+      'mic.prompt': 'Microphone not asked yet',
+      'mic.denied': 'Microphone blocked',
+      'mic.unsupported': 'Microphone not available in this client',
+      'mic.insecure': 'Microphone needs a secure origin',
+      'mic.unknown': 'Microphone state unknown',
       'mic.checking': 'Asking…',
       'mic.deniedHint': 'Allow the microphone for DeepSeek Harness in System Settings › Privacy & Security › Microphone, then reload the page.',
       'mic.unsupportedHint': 'This build exposes no microphone API, so voice input cannot work here. Type in the box instead.',
       'mic.insecureHint': 'The page is not on a secure origin, so the browser hides the microphone API. Open the app over http://127.0.0.1.',
-      'mic.blockedVoice': 'Voice input is blocked. Typed input still works.',
+      'mic.blockedVoice': 'Voice is blocked. Typed input still works.',
+      'hold.idle': 'Hold Space to talk',
+      'hold.talking': 'Listening… release to send',
+      'hold.waiting': 'Waiting for the reply…',
+      'hold.speaking': 'Speaking…',
+      'mic.start': 'Hold to talk',
+      'mic.stop': 'Release to send',
+      'text.placeholder': 'Speak, or type here and press Enter.',
+      'text.send': 'Send',
+      'empty.title': 'Nothing said yet',
+      'empty.hint': 'Hold Space and speak. Your words appear here as they are heard; releasing sends the turn.',
+      'error.mic': 'Microphone unavailable: {message}',
+      'error.noDevice': 'No microphone found. Plug one in, then press Check microphone.',
+      'error.transcribe': 'Could not read that phrase: {message}',
+      'notice.nothing': 'Nothing was heard. Hold Space, speak, then release.',
     }
 
     const zh = {
       'meta.title': '语音助手',
-      'meta.description': '通过 Ollama 与本地 LFM3-Audio 模型对话，转写与回复显示在固定窗口中。',
+      'meta.description': '通过 Ollama 与本地音频模型对话。按住空格说话，实时转写，回复会朗读出来。',
       'window.title': '语音',
-      'window.close': '关闭语音窗口',
       'window.clear': '清空对话',
       'window.mute': '关闭语音播报',
       'window.unmute': '开启语音播报',
       'window.collapse': '收起',
       'window.expand': '展开',
-      'status.checking': '正在检查 Ollama…',
-      'status.ready': '就绪',
+      'window.close': '关闭语音窗口',
+      'status.ready': 'Ollama 就绪 · {model}',
       'status.offline': 'Ollama 未连接',
       'status.missingHint': '运行：ollama pull {model}',
-      'status.listening': '正在聆听，停顿即发送。',
-      'activity.listening': '正在聆听',
-      'activity.listeningIn': '正在聆听 · {seconds} 秒后关闭',
-      'activity.noSignal': '麦克风没有声音',
-      'activity.holding': '继续按住以打开麦克风：{seconds} 秒',
-      'notice.nothing': '还没有内容。先说话，再按空格发送。',
-      'notice.hold': '按住空格 0.5 秒以打开麦克风。',
-      'error.transcribe': '无法识别这句话：{message}',
-      'activity.talking': '正在说话，按空格结束。',
-      'activity.speech': '正在听你说',
-      'activity.waiting': '{seconds} 秒后发送',
-      'activity.sending': '正在发送',
-      'activity.thinking': '正在思考',
-      'activity.replying': '正在回复',
-      'activity.speaking': '正在播报',
-      'status.thinking': '正在思考…',
-      'mic.start': '开始录音',
-      'mic.stop': '停止并发送',
-      'text.placeholder': '说话，或在此输入后回车。',
-      'text.send': '发送',
-      'text.you': '你',
-      'text.assistant': '语音助手',
-      'empty.title': '还没有内容',
-      'empty.hint': '按下麦克风后直接说话，文字实时出现；停顿 2.5 秒自动发送。',
-      'error.mic': '麦克风不可用：{message}',
-      'error.noDevice': '未找到麦克风。接入后请点“检查麦克风”。',
-      'mic.label': '麦克风',
-      'mic.granted': '已允许',
-      'mic.prompt': '尚未询问',
-      'mic.denied': '已阻止',
-      'mic.unsupported': '当前客户端不支持',
-      'mic.insecure': '需要安全来源',
-      'mic.unknown': '未知',
-      'mic.check': '检查麦克风',
+      'status.checking': '正在检查 Ollama…',
+      'mic.granted': '麦克风已允许',
+      'mic.prompt': '麦克风尚未询问',
+      'mic.denied': '麦克风已阻止',
+      'mic.unsupported': '当前客户端不支持麦克风',
+      'mic.insecure': '麦克风需要安全来源',
+      'mic.unknown': '麦克风状态未知',
       'mic.checking': '正在询问…',
       'mic.deniedHint': '请在“系统设置 › 隐私与安全性 › 麦克风”中允许 DeepSeek Harness，然后重新加载页面。',
       'mic.unsupportedHint': '此版本未提供麦克风接口，语音输入无法使用。可以改用下方输入框。',
       'mic.insecureHint': '页面不是安全来源，浏览器隐藏了麦克风接口。请通过 http://127.0.0.1 打开应用。',
       'mic.blockedVoice': '语音输入被阻止，仍可使用键盘输入。',
+      'hold.idle': '按住空格说话',
+      'hold.talking': '正在聆听… 松开即发送',
+      'hold.waiting': '等待回复…',
+      'hold.speaking': '正在播报…',
+      'mic.start': '按住说话',
+      'mic.stop': '松开即发送',
+      'text.placeholder': '说话，或在此输入后回车。',
+      'text.send': '发送',
+      'empty.title': '还没有内容',
+      'empty.hint': '按住空格说话，文字会实时出现；松开即发送本轮。',
+      'error.mic': '麦克风不可用：{message}',
+      'error.noDevice': '未找到麦克风。接入后请点“检查麦克风”。',
+      'error.transcribe': '无法识别这句话：{message}',
+      'notice.nothing': '没有听到内容。按住空格说话，然后松开。',
     }
 
     const CSS = `
@@ -127,9 +99,9 @@ window.__ModuleLoader__.load({
   position: fixed;
   right: 16px;
   bottom: 16px;
-  width: 360px;
+  width: 380px;
   max-width: calc(100vw - 32px);
-  max-height: min(520px, calc(100vh - 32px));
+  max-height: min(560px, calc(100vh - 32px));
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -144,8 +116,8 @@ window.__ModuleLoader__.load({
 .dshv-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 4px;
+  padding: 8px 8px 8px 12px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-2);
 }
@@ -161,165 +133,26 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dshv-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 9999px;
-  flex: none;
-  background: var(--dsw-alias-state-idle-primary);
-}
-.dshv-dot[data-state="ready"] { background: var(--dsw-alias-state-success-primary); }
-.dshv-dot[data-state="working"] { background: var(--dsw-alias-state-warn-primary); }
-.dshv-dot[data-state="error"] { background: var(--dsw-alias-state-error-primary); }
-.dshv-note {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  overflow-wrap: anywhere;
-}
-.dshv-note[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
-.dshv-activity {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2);
-}
-.dshv-activity-glyph {
+.dshv-ico {
+  width: 24px;
+  height: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 18px;
-  color: inherit;
-}
-.dshv-activity-text {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-  color: inherit;
-  font-variant-numeric: tabular-nums;
-}
-.dshv-activity[data-state="speech"],
-.dshv-activity[data-state="talking"] { color: var(--dsw-alias-state-success-primary); }
-.dshv-activity[data-state="waiting"] { color: var(--dsw-alias-state-warn-primary); }
-.dshv-activity[data-state="holding"],
-.dshv-activity[data-state="sending"],
-.dshv-activity[data-state="thinking"],
-.dshv-activity[data-state="replying"] { color: var(--dsw-alias-state-business-primary); }
-.dshv-activity[data-state="speaking"] { color: var(--dsw-alias-label-primary); }
-.dshv-activity[data-state="nosignal"] { color: var(--dsw-alias-state-error-primary); }
-.dshv-activity[data-state="listening"] { color: var(--dsw-alias-label-secondary); }
-.dshv-mic {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-1);
-}
-.dshv-mic-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.dshv-mic-line { display: flex; align-items: baseline; gap: 6px; }
-.dshv-mic-label {
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
+  border-radius: var(--dsw-radius-xs);
   color: var(--dsw-alias-label-tertiary);
 }
-.dshv-mic-value { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-primary); }
-.dshv-mic[data-state="granted"] .dshv-mic-value { color: var(--dsw-alias-state-success-primary); }
-.dshv-mic[data-state="denied"] .dshv-mic-value,
-.dshv-mic[data-state="unsupported"] .dshv-mic-value,
-.dshv-mic[data-state="insecure"] .dshv-mic-value { color: var(--dsw-alias-state-error-primary); }
-.dshv-mic[data-state="prompt"] .dshv-mic-value { color: var(--dsw-alias-state-warn-primary); }
-.dshv-mic-hint {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.dshv-mic[data-state="denied"] .dshv-mic-hint,
-.dshv-mic[data-state="unsupported"] .dshv-mic-hint,
-.dshv-mic[data-state="insecure"] .dshv-mic-hint { color: var(--dsw-alias-label-primary); }
-.dshv-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.dshv-row { display: flex; flex-direction: column; gap: 2px; }
-.dshv-who {
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-tertiary);
-}
-.dshv-text {
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-.dshv-row[data-role="assistant"] .dshv-text { color: var(--dsw-alias-label-secondary); }
-.dshv-row[data-live="true"] .dshv-text { color: var(--dsw-alias-label-secondary); }
-.dshv-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: var(--dsw-alias-state-success-primary);
-  animation: dshv-pulse 1200ms ease-in-out infinite;
-}
-.dshv-level {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: transparent;
-}
-.dshv-level-fill {
-  display: block;
-  height: 100%;
-  background: var(--dsw-alias-state-success-primary);
-  transition: width 90ms linear;
-}
-@keyframes dshv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) {
-  .dshv-live-dot { animation: none; }
-  .dshv-level-fill { transition: none; }
-}
-.dshv-empty { padding: 16px 4px; text-align: left; }
-.dshv-empty strong {
-  display: block;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  margin-bottom: 4px;
-}
-.dshv-empty span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-.dshv-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2);
+.dshv-ico[data-state="ok"] { color: var(--dsw-alias-state-success-primary); }
+.dshv-ico[data-state="warn"] { color: var(--dsw-alias-state-warn-primary); }
+.dshv-ico[data-state="bad"] { color: var(--dsw-alias-state-error-primary); }
+.dshv-ico:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 .dshv-btn {
   height: 28px;
   min-width: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   font: inherit;
   font-size: 12px;
   line-height: 18px;
@@ -337,21 +170,145 @@ window.__ModuleLoader__.load({
   outline-offset: 2px;
 }
 .dshv-btn:disabled { opacity: .6; cursor: default; }
-.dshv-btn[data-tone="primary"] {
-  background: var(--dsw-alias-state-success-primary);
-  border-color: var(--dsw-alias-state-success-primary);
-  color: var(--dsw-alias-label-primary-inverted);
-}
 .dshv-btn[data-tone="ghost"] { background: transparent; border-color: transparent; }
-.dshv-btn[data-recording="true"] {
-  background: var(--dsw-alias-state-error-primary);
-  border-color: var(--dsw-alias-state-error-primary);
+.dshv-micbtn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
   color: var(--dsw-alias-label-primary-inverted);
+  background: var(--dsw-alias-state-success-primary);
+  border: 1px solid transparent;
+}
+.dshv-micbtn[data-holding="true"] {
+  background: var(--dsw-alias-state-error-primary);
+}
+.dshv-micbtn:disabled { opacity: .5; }
+.dshv-note {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dshv-note[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.dshv-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dshv-msg { display: flex; }
+.dshv-msg[data-role="user"] { justify-content: flex-end; }
+.dshv-msg[data-role="assistant"] { justify-content: flex-start; }
+.dshv-bubble {
+  max-width: 85%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dshv-msg[data-role="user"] .dshv-bubble {
+  background: color-mix(in oklab, var(--dsw-alias-state-success-primary) 14%, var(--dsw-alias-bg-layer-1));
+  border-color: color-mix(in oklab, var(--dsw-alias-state-success-primary) 30%, var(--dsw-alias-border-l1));
+}
+.dshv-msg[data-live="true"] .dshv-bubble {
+  border-style: dashed;
+  color: var(--dsw-alias-label-secondary);
+}
+.dshv-empty { padding: 12px 4px; text-align: left; }
+.dshv-empty strong {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  margin-bottom: 4px;
+}
+.dshv-empty span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dshv-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  min-height: 32px;
+}
+.dshv-state[hidden] { display: none; }
+.dshv-state-text {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.dshv-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  width: 28px;
+}
+.dshv-wave i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+  transform-origin: center;
+  animation: dshv-wave 900ms ease-in-out infinite;
+}
+.dshv-wave i:nth-child(2) { animation-delay: 120ms; }
+.dshv-wave i:nth-child(3) { animation-delay: 240ms; }
+.dshv-wave i:nth-child(4) { animation-delay: 360ms; }
+.dshv-wave i:nth-child(5) { animation-delay: 480ms; }
+.dshv-state[data-visual="holding"] .dshv-wave { color: var(--dsw-alias-state-success-primary); }
+.dshv-state[data-visual="speaking"] .dshv-wave { color: var(--dsw-alias-state-business-primary); }
+.dshv-dots { display: flex; align-items: center; gap: 4px; height: 16px; }
+.dshv-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-state-business-primary);
+  animation: dshv-dot 1200ms ease-in-out infinite;
+}
+.dshv-dots i:nth-child(2) { animation-delay: 200ms; }
+.dshv-dots i:nth-child(3) { animation-delay: 400ms; }
+@keyframes dshv-wave {
+  0%, 100% { transform: scaleY(.25); opacity: .55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes dshv-dot {
+  0%, 100% { opacity: .25; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+.dshv-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
 }
 .dshv-input {
   flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   font: inherit;
   font-size: 13px;
@@ -368,6 +325,7 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-alias-state-business-primary);
 }
 @media (prefers-reduced-motion: reduce) {
+  .dshv-wave i, .dshv-dots i { animation: none; opacity: .8; }
   .dshv-btn, .dshv-input { transition: none; }
 }
 `
@@ -486,7 +444,7 @@ window.__ModuleLoader__.load({
       return 'unknown'
     }
 
-    /** Chip icons. Shapes carry the meaning; the words next to them repeat it. */
+    /** Header icons. The shape carries the meaning; the tooltip carries the detail. */
     function Icon({ name }) {
       const common = {
         width: 14,
@@ -499,46 +457,34 @@ window.__ModuleLoader__.load({
         strokeLinejoin: 'round',
         'aria-hidden': 'true',
       }
-      if (name === 'talking' || name === 'speech') {
+      if (name === 'mic') {
         return h('svg', common,
           h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }),
           h('path', { d: 'M5 11a7 7 0 0 0 14 0' }),
           h('path', { d: 'M12 18v3' }))
       }
-      if (name === 'sending') {
-        return h('svg', common,
-          h('path', { d: 'M12 19V6' }),
-          h('path', { d: 'M6 12l6-6 6 6' }))
-      }
-      if (name === 'thinking') {
-        return h('svg', common,
-          h('circle', { cx: 6, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { cx: 12, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { cx: 18, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }))
-      }
-      if (name === 'replying') {
-        return h('svg', common,
-          h('path', { d: 'M4 5h16v11H9l-5 4z' }))
-      }
-      if (name === 'speaking') {
-        return h('svg', common,
-          h('path', { d: 'M4 9h4l5-4v14l-5-4H4z' }),
-          h('path', { d: 'M17 8a6 6 0 0 1 0 8' }))
-      }
-      if (name === 'nosignal') {
+      if (name === 'mic-off') {
         return h('svg', common,
           h('path', { d: 'M4 4l16 16' }),
           h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }))
       }
-      if (name === 'waiting' || name === 'holding') {
+      if (name === 'server') {
         return h('svg', common,
-          h('circle', { cx: 12, cy: 12, r: 9 }),
-          h('path', { d: 'M12 7v5l3 2' }))
+          h('rect', { x: 3, y: 4, width: 18, height: 7, rx: 2 }),
+          h('rect', { x: 3, y: 13, width: 18, height: 7, rx: 2 }),
+          h('path', { d: 'M7 7.5h.01M7 16.5h.01' }))
       }
-      return h('svg', common,
-        h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }),
-        h('path', { d: 'M5 11a7 7 0 0 0 14 0' }),
-        h('path', { d: 'M12 18v3' }))
+      if (name === 'speaker') {
+        return h('svg', common,
+          h('path', { d: 'M4 9h4l5-4v14l-5-4H4z' }),
+          h('path', { d: 'M17 8a6 6 0 0 1 0 8' }))
+      }
+      if (name === 'speaker-off') {
+        return h('svg', common,
+          h('path', { d: 'M4 9h4l5-4v14l-5-4H4z' }),
+          h('path', { d: 'M17 9l4 6M21 9l-4 6' }))
+      }
+      return h('svg', common, h('circle', { cx: 12, cy: 12, r: 9 }))
     }
 
     function VoicingWindow({ t }) {
@@ -552,33 +498,25 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState('')
       const [live, setLive] = React.useState('')
       const [level, setLevel] = React.useState(0)
-      const [micOn, setMicOn] = React.useState(false)
+      const [hold, setHold] = React.useState(false)
       const [voiceOn, setVoiceOn] = React.useState(true)
-      const [activity, setActivity] = React.useState('idle')
-      const [remain, setRemain] = React.useState(2)
       const [streaming, setStreaming] = React.useState(false)
-      const [gate, setGate] = React.useState(null)
-      const [holding, setHolding] = React.useState(false)
-      const [holdLeft, setHoldLeft] = React.useState(0.5)
-      const lastSound = React.useRef(0)
-      const lastVoice = React.useRef(0)
-      const idleFrom = React.useRef(0)
-      const manual = React.useRef(false)
+      const [playing, setPlaying] = React.useState(false)
       const capture = React.useRef(null)
+      const abort = React.useRef(null)
+      const body = React.useRef(null)
+      const heard = React.useRef('')
+      const jobs = React.useRef([])
+      const working = React.useRef(false)
       const audio = React.useRef(null)
       const sources = React.useRef(new Set())
       const playhead = React.useRef(0)
       const speaking = React.useRef(false)
       const spoken = React.useRef('')
       const voiceRef = React.useRef(true)
-      const silenceAt = React.useRef(0)
-      const submitting = React.useRef(false)
       const busy = React.useRef(false)
-      const abort = React.useRef(null)
-      const body = React.useRef(null)
-      const heard = React.useRef('')
-      const jobs = React.useRef([])
-      const working = React.useRef(false)
+      const submitting = React.useRef(false)
+      const holdRef = React.useRef(false)
 
       const append = React.useCallback((role, text) => {
         setTurns((current) => [...current.slice(-19), { role, text }])
@@ -621,27 +559,9 @@ window.__ModuleLoader__.load({
           setMic({ state })
           result.onchange = () => { setMic({ state: result.state }) }
         } catch {
-          // A browser without the microphone permission name cannot be read;
-          // the capture attempt reports the truth.
           setMic({ state: 'prompt' })
         }
       }, [])
-
-      /** Ask for capture once and release it immediately, so the state is real. */
-      const requestMic = React.useCallback(async () => {
-        const blocker = micBlocker()
-        if (blocker !== null) return setMic({ state: blocker })
-        setMic({ state: 'checking' })
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-          for (const track of stream.getTracks()) track.stop()
-          setMic({ state: 'granted' })
-        } catch (error) {
-          const state = micFailure(error)
-          setMic({ state })
-          if (state === 'unknown') setNotice(t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
-        }
-      }, [t])
 
       React.useEffect(() => {
         check()
@@ -651,11 +571,11 @@ window.__ModuleLoader__.load({
           void teardown(capture.current)
           capture.current = null
         }
-      }, [check])
+      }, [check, readMic])
 
       React.useEffect(() => {
         if (body.current !== null) body.current.scrollTop = body.current.scrollHeight
-      }, [turns, phase, live])
+      }, [turns, live, phase])
 
       /** One playback context for the window, resumed on a user gesture. */
       function audioContext() {
@@ -684,9 +604,11 @@ window.__ModuleLoader__.load({
         playhead.current = start + buffer.duration
         sources.current.add(source)
         speaking.current = true
+        setPlaying(true)
         source.onended = () => {
           sources.current.delete(source)
           speaking.current = sources.current.size > 0
+          if (!speaking.current) setPlaying(false)
         }
       }
 
@@ -701,6 +623,7 @@ window.__ModuleLoader__.load({
         }
         sources.current.clear()
         speaking.current = false
+        setPlaying(false)
         playhead.current = 0
       }
 
@@ -746,18 +669,18 @@ window.__ModuleLoader__.load({
       /** Split streamed text into sentences so speech starts before the reply ends. */
       function flushSentences(final) {
         let text = spoken.current
-        const boundary = /[.!?…]+["')\]]*\s/
+        const boundary = /[.!?…]+["')\\]]*\\s/
         for (;;) {
           const match = boundary.exec(text)
           if (match === null) break
           const end = match.index + match[0].length
           const sentence = text.slice(0, end).trim()
           text = text.slice(end)
-          if (sentence !== '') void speak(sentence)
+          if (sentence !== '') speak(sentence)
         }
         spoken.current = text
         if (final && text.trim() !== '') {
-          void speak(text.trim())
+          speak(text.trim())
           spoken.current = ''
         }
       }
@@ -842,7 +765,7 @@ window.__ModuleLoader__.load({
       /** Send one finished phrase to the Host and append what it heard. */
       const transcribeSegment = React.useCallback(async (frames, rate) => {
         const joined = flatten(frames)
-        if (joined === null || joined.length < rate * 0.35) return
+        if (joined === null || joined.length < rate * 0.25) return
         jobs.current.push(base64(encodeWav(resample(joined, rate, 16000), 16000)))
         if (jobs.current.length > 3) jobs.current.shift()
         if (working.current) return
@@ -863,7 +786,6 @@ window.__ModuleLoader__.load({
               heard.current = heard.current === '' ? text : `${heard.current} ${text}`
               setLive(heard.current)
             } catch (error) {
-              // One lost phrase must not stop the rest, but the reason has to show.
               console.warn('[voicing] phrase failed', error)
               setNotice(t('error.transcribe', { message: error instanceof Error ? error.message : String(error) }))
             }
@@ -873,13 +795,7 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
-      /** Publish the live line and the ref it reads from, in one place. */
-      function setLiveText(text) {
-        heard.current = text
-        setLive(text)
-      }
-
-      /** Send what has been heard so far as one turn, then keep listening. */
+      /** Send everything heard as one turn. */
       const submitLive = React.useCallback(async () => {
         if (submitting.current || busy.current) return
         const text = heard.current.trim()
@@ -887,8 +803,9 @@ window.__ModuleLoader__.load({
         submitting.current = true
         try {
           setNotice(null)
+          heard.current = ''
+          setLive('')
           append('user', text)
-          setLiveText('')
           const history = turns.map((turn) => ({ role: turn.role, content: turn.text }))
           await run({ text, history })
         } finally {
@@ -896,60 +813,14 @@ window.__ModuleLoader__.load({
         }
       }, [turns])
 
-      /**
-       * One clock for the whole live loop. It runs only while the window is
-       * genuinely idle: no turn in flight, no reply being spoken, nothing on the
-       * line waiting to be sent. Speaking resets it; 5 s of it closes the mic.
-       */
-      React.useEffect(() => {
-        if (!micOn) return
-        const timer = setInterval(() => {
-          const now = Date.now()
-          const quietFor = now - silenceAt.current
-          const line = heard.current.trim()
-          const busy = phase !== 'idle' || submitting.current || speaking.current
-          if (busy) {
-            idleFrom.current = 0
-            return
-          }
-          if (idleFrom.current === 0) idleFrom.current = now
-          const idleFor = now - idleFrom.current
-          if (quietFor < 400) {
-            setActivity('speech')
-            return
-          }
-          if (line !== '') {
-            setActivity('waiting')
-            setRemain(Math.max(0, Math.ceil((1500 - quietFor) / 500) / 2))
-            if (quietFor >= 1500 && !submitting.current) {
-              setActivity('sending')
-              void submitLive()
-            }
-            return
-          }
-          if (now - lastSound.current > 2500) {
-            setActivity('nosignal')
-            return
-          }
-          if (idleFor > 5000) {
-            manual.current = false
-            void stopListening()
-            return
-          }
-          setActivity('listening')
-          setRemain(Math.max(0, Math.ceil((5000 - idleFor) / 500) / 2))
-        }, 200)
-        return () => clearInterval(timer)
-      }, [micOn, phase, submitLive])
-
-      async function startListening() {
+      /** Push-to-talk: holding Space records, releasing sends. */
+      const beginTalk = React.useCallback(async () => {
+        if (capture.current !== null) return
         setNotice(null)
-        setActivity(manual.current ? 'talking' : 'listening')
-        setLiveText('')
-        silenceAt.current = Date.now()
-        lastSound.current = Date.now()
-        lastVoice.current = Date.now()
-        idleFrom.current = 0
+        heard.current = ''
+        setLive('')
+        holdRef.current = true
+        setHold(true)
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -971,14 +842,12 @@ window.__ModuleLoader__.load({
             speech: false,
             quiet: 0,
             ticks: 0,
-            // Ambient level, learned from the room instead of assumed: a fan or a
-            // street keeps most rooms above any fixed threshold.
             noise: [],
             floor: 0.004,
-            threshold: 0.012,
+            threshold: 0.01,
             hadSpeech: false,
           }
-          // Silence closes a phrase, so its text can land while the user talks.
+          // A phrase ends on silence so its words land while the key is still held.
           processor.onaudioprocess = (event) => {
             const frame = new Float32Array(event.inputBuffer.getChannelData(0))
             let sum = 0
@@ -987,10 +856,8 @@ window.__ModuleLoader__.load({
             state.ticks++
             if (state.ticks % 3 === 0) setLevel(Math.min(1, rms * 9))
             if (speaking.current) return
-            if (rms > 0.001) lastSound.current = Date.now()
-            // Calibrate on the first second, then judge against the room. The
-            // floor is capped: if someone talks during calibration their voice
-            // must not become the threshold, or the gate can never open again.
+            // Half a second of calibration, capped so a voice heard during it
+            // cannot raise the gate above normal speech.
             if (state.noise.length < 6) {
               state.noise.push(rms)
               state.frames.push(frame)
@@ -1000,8 +867,6 @@ window.__ModuleLoader__.load({
                 state.floor = Math.min(0.02, Math.max(0.0015, sorted[1]))
                 state.threshold = Math.min(0.04, Math.max(0.006, state.floor * 2))
                 state.noise = []
-                console.info('[voicing] noise floor', state.floor.toFixed(4), 'threshold', state.threshold.toFixed(4))
-                setGate({ floor: state.floor, threshold: state.threshold })
               }
               return
             }
@@ -1010,19 +875,15 @@ window.__ModuleLoader__.load({
             state.frames.push(frame)
             if (state.frames.length > 480) state.frames.shift()
             if (voiced) {
-              silenceAt.current = Date.now()
-              lastVoice.current = Date.now()
-              idleFrom.current = 0
               state.quiet = 0
               state.speech = true
               state.hadSpeech = true
             } else if (state.speech) {
               state.quiet++
-              if (state.quiet >= 10) {
+              if (state.quiet >= 8) {
                 state.speech = false
                 const phrase = state.frames.slice()
                 state.frames = state.frames.slice(-2)
-                // A phrase that never crossed the gate is room noise, not speech.
                 if (state.hadSpeech) void transcribeSegment(phrase, state.rate)
                 state.hadSpeech = false
               }
@@ -1032,136 +893,53 @@ window.__ModuleLoader__.load({
           processor.connect(silence)
           silence.connect(context.destination)
           capture.current = state
-          setMicOn(true)
         } catch (error) {
-          setMicOn(false)
+          holdRef.current = false
+          setHold(false)
           const state = micFailure(error)
           if (state !== 'unknown') setMic({ state })
           setNotice(state === 'nodevice'
             ? t('error.noDevice')
             : t('error.mic', { message: error instanceof Error ? error.message : String(error) }))
         }
-      }
+      }, [transcribeSegment, t])
 
-      async function stopListening() {
-        manual.current = false
-        setMicOn(false)
-        setActivity('idle')
-        stopSpeaking()
+      /** Release: flush the last phrase, close the device, and send what was said. */
+      const endTalk = React.useCallback(async () => {
+        if (!holdRef.current) return
+        holdRef.current = false
+        setHold(false)
         const state = capture.current
         capture.current = null
         if (state === null) return
         const tail = state.frames.slice()
         await teardown(state)
-        // A phrase still in flight when the button was pressed deserves to land
-        // before the turn is sent.
-        if (heard.current.trim() === '') {
-          const joined = flatten(tail)
-          if (joined !== null && joined.length > 1600) await transcribeSegment(tail, state.rate)
-        }
-        if (heard.current.trim() !== '') await submitLive()
-      }
-
-      /**
-       * Space is the whole control: hold it for 2 s to open the microphone, tap it
-       * while open to send immediately. Live mode keeps listening afterwards.
-       */
-      const HOLD_SECONDS = 0.5
-      const holdStart = React.useRef(0)
-      const holdTimer = React.useRef(null)
-      const justOpened = React.useRef(false)
-      const openMic = React.useCallback(async () => {
-        if (capture.current !== null) return
-        manual.current = true
-        setActivity('talking')
-        await startListening()
-      }, [startListening])
-
-      const sendNow = React.useCallback(async () => {
-        const state = capture.current
-        if (state !== null) {
-          const tail = state.frames.slice()
-          state.frames = []
-          if (tail.length > 1) await transcribeSegment(tail, state.rate)
+        setLevel(0)
+        if (tail.length > 2) await transcribeSegment(tail, state.rate)
+        else if (working.current) {
+          // Let the phrase already in flight land before deciding it was empty.
+          await new Promise((resolve) => {
+            const wait = () => { if (!working.current) resolve(); else setTimeout(wait, 120) }
+            wait()
+          })
         }
         if (heard.current.trim() === '') {
           setNotice(t('notice.nothing'))
           return
         }
-        silenceAt.current = Date.now()
-        setActivity('sending')
         await submitLive()
       }, [submitLive, transcribeSegment, t])
 
-      const explain = React.useCallback(() => { setNotice(t('notice.hold')) }, [t])
-      const spaceRef = React.useRef({ openMic, sendNow, micOn })
-      spaceRef.current = { openMic, sendNow, micOn, explain }
-      const armed = React.useRef({ collapsed, open })
-      armed.current = { collapsed, open }
-
-      React.useEffect(() => {
-        const writable = (event) => {
-          const target = event.target
-          return !(target !== null && typeof target.closest === 'function'
-            && target.closest('input, textarea, select, [contenteditable="true"]') !== null)
-        }
-        const onDown = (event) => {
-          if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
-          if (armed.current.collapsed || !armed.current.open || !writable(event)) return
-          event.preventDefault()
-          if (spaceRef.current.micOn) return
-          holdStart.current = Date.now()
-          setHolding(true)
-          setHoldLeft(HOLD_SECONDS)
-          holdTimer.current = setInterval(() => {
-            const left = HOLD_SECONDS - (Date.now() - holdStart.current) / 1000
-            setHoldLeft(Math.max(0, Math.round(left * 10) / 10))
-            if (left <= 0) {
-              clearInterval(holdTimer.current)
-              holdTimer.current = null
-              justOpened.current = true
-              setHolding(false)
-              void spaceRef.current.openMic()
-            }
-          }, 100)
-        }
-        const onUp = (event) => {
-          if (event.code !== 'Space') return
-          const wasHolding = holdTimer.current !== null
-          if (holdTimer.current !== null) {
-            clearInterval(holdTimer.current)
-            holdTimer.current = null
-          }
-          setHolding(false)
-          // Releasing the same press that opened the microphone must not send.
-          if (justOpened.current) {
-            justOpened.current = false
-            return
-          }
-          if (!spaceRef.current.micOn) {
-            if (wasHolding) spaceRef.current.explain()
-            return
-          }
-          if (!wasHolding) void spaceRef.current.sendNow()
-        }
-        window.addEventListener('keydown', onDown)
-        window.addEventListener('keyup', onUp)
-        return () => {
-          window.removeEventListener('keydown', onDown)
-          window.removeEventListener('keyup', onUp)
-          if (holdTimer.current !== null) clearInterval(holdTimer.current)
-        }
-      }, [])
-
-      function clearChat() {
+      const clearChat = React.useCallback(() => {
         stopSpeaking()
         abort.current?.abort()
         abort.current = null
         setTurns([])
-        setLiveText('')
+        heard.current = ''
+        setLive('')
         setNotice(null)
         setPhase('idle')
-      }
+      }, [])
 
       function submitDraft() {
         const text = draft.trim()
@@ -1170,6 +948,42 @@ window.__ModuleLoader__.load({
         append('user', text)
         void run({ text, history: turns.map((turn) => ({ role: turn.role, content: turn.text })) })
       }
+
+      const talkRef = React.useRef({ beginTalk, endTalk })
+      talkRef.current = { beginTalk, endTalk }
+      const armed = React.useRef({ collapsed, open, blocked: false })
+      armed.current = {
+        collapsed,
+        open,
+        blocked: status.state === 'offline' || status.state === 'missing'
+          || (mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure'),
+      }
+
+      React.useEffect(() => {
+        const inField = (event) => {
+          const target = event.target
+          return target !== null && typeof target.closest === 'function'
+            && target.closest('input, textarea, select, [contenteditable="true"]') !== null
+        }
+        const onDown = (event) => {
+          if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+          if (armed.current.collapsed || !armed.current.open || inField(event)) return
+          event.preventDefault()
+          if (armed.current.blocked) return
+          void talkRef.current.beginTalk()
+        }
+        const onUp = (event) => {
+          if (event.code !== 'Space') return
+          if (armed.current.collapsed || !armed.current.open || inField(event)) return
+          void talkRef.current.endTalk()
+        }
+        window.addEventListener('keydown', onDown)
+        window.addEventListener('keyup', onUp)
+        return () => {
+          window.removeEventListener('keydown', onDown)
+          window.removeEventListener('keyup', onUp)
+        }
+      }, [])
 
       if (!open) {
         return h('button', {
@@ -1181,24 +995,13 @@ window.__ModuleLoader__.load({
         }, t('window.title'))
       }
 
-      const state = micOn ? 'working' : phase === 'thinking' ? 'working' : status.state
-      const dot = state === 'checking' ? 'idle' : state
-      const shown = holding ? 'holding'
-        : phase === 'thinking' ? (streaming ? 'replying' : 'sending')
-          : speaking.current ? 'speaking' : activity
-      const activityText = shown === 'holding' ? t('activity.holding', { seconds: String(holdLeft) })
-        : shown === 'nosignal' ? t('activity.noSignal')
-        : shown === 'replying' ? t('activity.replying')
-        : shown === 'talking' ? t('activity.talking')
-        : shown === 'speech' ? t('activity.speech')
-        : shown === 'waiting' ? t('activity.waiting', { seconds: String(remain) })
-          : shown === 'sending' ? t('activity.sending')
-          : shown === 'listening' && remain > 0 ? t('activity.listeningIn', { seconds: String(remain) })
-            : shown === 'thinking' ? t('activity.thinking')
-              : shown === 'speaking' ? t('activity.speaking')
-                : t('activity.listening')
-      const micBlocked = mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure'
-      const micText = mic.state === 'granted' ? t('mic.granted')
+      const micBad = mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'insecure' || mic.state === 'nodevice'
+      const micHint = mic.state === 'denied' ? t('mic.deniedHint')
+        : mic.state === 'unsupported' ? t('mic.unsupportedHint')
+          : mic.state === 'insecure' ? t('mic.insecureHint')
+            : mic.state === 'nodevice' ? t('mic.blockedVoice')
+              : null
+      const micLabel = mic.state === 'granted' ? t('mic.granted')
         : mic.state === 'denied' ? t('mic.denied')
           : mic.state === 'unsupported' ? t('mic.unsupported')
             : mic.state === 'insecure' ? t('mic.insecure')
@@ -1206,27 +1009,35 @@ window.__ModuleLoader__.load({
                 : mic.state === 'prompt' ? t('mic.prompt')
                   : mic.state === 'checking' ? t('mic.checking')
                     : t('mic.unknown')
-      const micHint = mic.state === 'denied' ? t('mic.deniedHint')
-        : mic.state === 'unsupported' ? t('mic.unsupportedHint')
-          : mic.state === 'insecure' ? t('mic.insecureHint')
-            : mic.state === 'nodevice' ? t('mic.blockedVoice')
-              : null
-      const detail = micOn
-        ? t('status.listening')
-        : phase === 'thinking'
-          ? t('status.thinking')
-          : status.state === 'ready'
-            ? t('status.ready')
-            : status.state === 'missing'
-              ? t('status.missingHint', { model: status.model ?? '' })
-              : status.state === 'offline'
-                ? t('status.offline')
-                : t('status.checking')
+      const serverLabel = status.state === 'ready' ? t('status.ready', { model: status.model ?? '' })
+        : status.state === 'missing' ? t('status.missingHint', { model: status.model ?? '' })
+          : status.state === 'offline' ? t('status.offline')
+            : t('status.checking')
+      const visual = hold ? 'holding'
+        : phase !== 'idle' ? 'waiting'
+          : playing ? 'speaking' : null
+      const visualText = visual === 'holding' ? t('hold.talking')
+        : visual === 'waiting' ? (streaming ? t('hold.speaking') : t('hold.waiting'))
+          : visual === 'speaking' ? t('hold.speaking')
+            : t('hold.idle')
 
       return h('section', { className: 'dshv-window', 'data-collapsed': collapsed ? 'true' : 'false', 'aria-label': t('window.title') },
         h('header', { className: 'dshv-header' },
-          h('span', { className: 'dshv-dot', 'data-state': dot, 'aria-hidden': 'true' }),
           h('h2', { className: 'dshv-title' }, t('window.title')),
+          h('span', {
+            className: 'dshv-ico',
+            'data-state': status.state === 'ready' ? 'ok' : status.state === 'checking' ? 'warn' : 'bad',
+            title: serverLabel,
+            'aria-label': serverLabel,
+            tabIndex: 0,
+          }, h(Icon, { name: 'server' })),
+          h('span', {
+            className: 'dshv-ico',
+            'data-state': mic.state === 'granted' ? 'ok' : mic.state === 'prompt' || mic.state === 'checking' ? 'warn' : 'bad',
+            title: `${micLabel}${micHint === null ? '' : ` — ${micHint}`}`,
+            'aria-label': micLabel,
+            tabIndex: 0,
+          }, h(Icon, { name: micBad ? 'mic-off' : 'mic' })),
           h('button', {
             className: 'dshv-btn',
             'data-tone': 'ghost',
@@ -1239,7 +1050,7 @@ window.__ModuleLoader__.load({
             title: voiceOn ? t('window.mute') : t('window.unmute'),
             'aria-label': voiceOn ? t('window.mute') : t('window.unmute'),
             'aria-pressed': voiceOn ? 'true' : 'false',
-          }, voiceOn ? '🔊' : '🔇'),
+          }, h(Icon, { name: voiceOn ? 'speaker' : 'speaker-off' })),
           h('button', {
             className: 'dshv-btn',
             'data-tone': 'ghost',
@@ -1263,64 +1074,66 @@ window.__ModuleLoader__.load({
             'aria-label': t('window.close'),
           }, '×')),
         collapsed ? null : h(React.Fragment, null,
-          micOn || holding || phase !== 'idle'
-            ? h('div', {
-              className: 'dshv-activity',
-              'data-state': shown,
-              role: 'status',
-              'aria-live': 'polite',
-              title: gate === null ? undefined : `noise ${gate.floor.toFixed(4)} · gate ${gate.threshold.toFixed(4)}`,
-            },
-              h('span', { className: 'dshv-activity-glyph', 'aria-hidden': 'true' }, h(Icon, { name: shown })),
-              h('span', { className: 'dshv-activity-text' }, activityText))
-            : h('p', { className: 'dshv-note', 'data-tone': status.state === 'missing' || status.state === 'offline' ? 'error' : undefined }, detail),
-          notice === null ? null : h('p', { className: 'dshv-note', 'data-tone': 'error', role: 'alert' }, notice),
-          h('div', { className: 'dshv-mic', 'data-state': mic.state, role: micBlocked ? 'alert' : undefined },
-            h('div', { className: 'dshv-mic-body' },
-              h('span', { className: 'dshv-mic-line' },
-                h('span', { className: 'dshv-mic-label' }, t('mic.label')),
-                h('span', { className: 'dshv-mic-value' }, micText)),
-              micHint === null ? null : h('p', { className: 'dshv-mic-hint' }, micHint)),
-            micOn
-              ? h('div', { className: 'dshv-level', 'aria-hidden': 'true' },
-                h('span', { className: 'dshv-level-fill', style: { width: `${Math.round(level * 100)}%` } }))
-              : null,
-            mic.state === 'denied' || mic.state === 'prompt' || mic.state === 'nodevice'
-              ? h('button', {
-                className: 'dshv-btn',
-                disabled: mic.state === 'checking',
-                onClick: () => { void requestMic() },
-                title: t('mic.check'),
-              }, mic.state === 'checking' ? t('mic.checking') : t('mic.check'))
-              : null),
+          micHint === null && notice === null ? null : h('p', {
+            className: 'dshv-note',
+            'data-tone': 'error',
+            role: 'alert',
+          }, notice === null ? micHint : notice),
           h('div', { className: 'dshv-body', ref: body, 'aria-live': 'polite' },
             turns.length === 0 && live === ''
               ? h('div', { className: 'dshv-empty' },
                 h('strong', null, t('empty.title')),
                 h('span', null, t('empty.hint')))
               : null,
-            live === '' ? null : h('div', { className: 'dshv-row', 'data-role': 'user', 'data-live': 'true' },
-              h('span', { className: 'dshv-who' }, t('text.you')),
-              h('p', { className: 'dshv-text' }, live),
-              micOn ? h('span', { className: 'dshv-live-dot', 'aria-hidden': 'true' }) : null),
             turns.map((turn, index) => h('div', {
-                key: `${index}-${turn.role}`,
-                className: 'dshv-row',
-                'data-role': turn.role,
-              },
-              h('span', { className: 'dshv-who' }, turn.role === 'user' ? t('text.you') : t('text.assistant')),
-              h('p', { className: 'dshv-text' }, turn.text))),
-          ),
+              key: `${index}-${turn.role}`,
+              className: 'dshv-msg',
+              'data-role': turn.role,
+            }, h('p', { className: 'dshv-bubble' }, turn.text))),
+            live === '' ? null : h('div', {
+              className: 'dshv-msg',
+              'data-role': 'user',
+              'data-live': 'true',
+            }, h('p', { className: 'dshv-bubble' }, live))),
+          h('div', {
+            className: 'dshv-state',
+            'data-visual': visual ?? 'idle',
+            role: 'status',
+            'aria-live': 'polite',
+          },
+            visual === 'waiting'
+              ? h('span', { className: 'dshv-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'))
+              : visual === null
+                ? h(Icon, { name: 'mic' })
+                : h('span', { className: 'dshv-wave', 'aria-hidden': 'true', style: { opacity: 0.4 + level * 0.6 } },
+                  h('i'), h('i'), h('i'), h('i'), h('i')),
+            h('span', { className: 'dshv-state-text' }, visualText)),
           h('footer', { className: 'dshv-footer' },
             h('button', {
-              className: 'dshv-btn',
-              'data-tone': micOn ? undefined : 'primary',
-              'data-recording': micOn ? 'true' : 'false',
-              disabled: status.state === 'offline' || status.state === 'missing' || (micBlocked && !micOn),
-              onClick: () => { void (micOn ? stopListening() : startListening()) },
-              title: micOn ? t('mic.stop') : t('mic.start'),
-              'aria-pressed': micOn ? 'true' : 'false',
-            }, micOn ? '■' : '●'),
+              className: 'dshv-micbtn',
+              'data-holding': hold ? 'true' : 'false',
+              disabled: armed.current.blocked && !hold,
+              onPointerDown: (event) => {
+                event.preventDefault()
+                if (armed.current.blocked) return
+                void beginTalk()
+              },
+              onPointerUp: () => { void endTalk() },
+              onPointerLeave: () => { void endTalk() },
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                if (armed.current.blocked) return
+                void beginTalk()
+              },
+              onKeyUp: (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                void endTalk()
+              },
+              title: hold ? t('mic.stop') : t('mic.start'),
+              'aria-label': t('mic.start'),
+              'aria-pressed': hold ? 'true' : 'false',
+            }, h(Icon, { name: 'mic' })),
             h('input', {
               className: 'dshv-input',
               value: draft,
@@ -1345,7 +1158,6 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-voicing-ai: dictionaries')
-      const t = ctx.locale.bind(NS)
       ctx.effect(() => {
         const style = document.createElement('style')
         style.dataset.dshVoicing = 'window'
@@ -1358,7 +1170,7 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay',
           id: 'dsh-voicing-ai.window',
           locale: NS,
-          inject: () => ({ t }),
+          inject: () => ({}),
         }, VoicingWindow)),
         'dsh-voicing-ai: window',
       )

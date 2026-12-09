@@ -1,19 +1,20 @@
 import React from 'react'
 import { FlowView } from './flow-view'
 import { GitSplit } from './git-view'
-import { ReviewView } from './review-view'
 
 const h: any = React.createElement
 const NS = 'dshEnhance'
 const API = '/dsh-enhance/terminals'
+/** Re-check a Session folder for Git while a new project may still be running `git init`. */
+const GIT_REPO_RETRY_MS = 2000
+const GIT_REPO_RETRIES = 5
 let sidebarRight: any = null
-let workspacesService: any = null
 let shortcutsService: any = null
 let layoutService: any = null
 
     const en = {
       'meta.title': 'Terminal and workspace',
-      'meta.description': 'Terminal dock, workspace browser, right-sidebar editor and review tabs, and a Git split view.',
+      'meta.description': 'Terminal dock, workspace browser, and a Git split view with editor tabs.',
       'dock.new': 'New terminal',
       'dock.close': 'Close terminal',
       'dock.empty': 'No terminal open',
@@ -47,8 +48,6 @@ let layoutService: any = null
       'settings.rightbarHint': 'Green focus ring around the right sidebar.',
       'settings.flow': 'Flow view',
       'settings.flowHint': 'Graph of the current turn in the conversation.',
-      'settings.editorTab': 'Editor in right sidebar',
-      'settings.editorTabHint': 'Editor tab beside Files, Terminal and Browser.',
       'settings.gitSplit': 'Git split view',
       'settings.gitSplitHint': 'When the Session folder is a Git repository, show commits, changed files, and diffs beside the chat.',
       'git.title': 'Repository',
@@ -116,10 +115,13 @@ let layoutService: any = null
       'git.committed': 'Committed {hash}',
       'git.push': 'Push',
       'git.pushed': 'Pushed.',
+      'git.noUpstream': 'The current branch {branch} has no upstream branch. Push it to origin and set the upstream.',
+      'git.pushUpstream': 'Set upstream and push',
       'git.fetch': 'Fetch',
       'git.fetched': 'Fetched.',
       'git.refreshShort': 'Refresh',
       'git.views': 'Conversation views',
+      'git.codeTab': 'Code',
       'statusbar.label': 'Session status',
       'statusbar.openPath': 'Open folder',
       'statusbar.noSession': 'No session',
@@ -145,25 +147,17 @@ let layoutService: any = null
       'browser.addFolder': 'Add folder…',
       'browser.ungroupDrop': 'Drop here to remove from group',
       'header.back': 'Back to the previous panel',
-      'editor.card': 'Editor',
-      'editor.cardHint': 'Neovim, VS Code, or a noVNC desktop in the right sidebar.',
-      'editor.title': 'Editor',
-      'editor.intro': 'Nothing starts until you pick one. Closing this tab keeps it running.',
+      'header.project': 'Project',
+      'header.rightbar': 'Toggle the right sidebar',
+      'editor.button': 'Editor',
+      'editor.open': 'Open an editor',
+      'editor.menu': 'Editors',
+      'editor.tabs': 'Git and editors',
+      'editor.closeTab': 'Close {label}',
+      'editor.none': 'No editors configured',
       'editor.starting': 'Starting…',
-      'editor.running': 'Running',
       'editor.unavailable': 'Unavailable',
       'editor.nativeOpened': 'Opened {label} on your desktop.',
-      'editor.back': 'Back to editors',
-      'editor.switch': 'Switch editor',
-      'editor.shutdown': 'Shut down',
-      'editor.shutdownLabel': 'Shut down {label}',
-      'editor.refresh': 'Rescan editors',
-      'editor.frame': 'Editor',
-      'editor.type.ttyd': 'terminal',
-      'editor.type.web': 'web server',
-      'editor.type.novnc': 'noVNC',
-      'editor.type.native': 'desktop app',
-      'editor.hint': 'Sublime Text, Zed and Cursor have no web UI; add a noVNC URL in config.json to embed them.',
       'flow.title': 'Flow',
       'flow.turn': 'Turn {turn}',
       'flow.plan': 'Plan',
@@ -222,30 +216,6 @@ let layoutService: any = null
       'flow.task': 'Task',
       'flow.selectTurn': 'Select turn',
       'flow.mock': 'Mock',
-      'review.title': 'Review',
-      'review.guide': 'Files written or edited this turn, and every image it captured.',
-      'review.counts': '{files} files · {images} images',
-      'review.turnCounts': '{files} files · {images} images',
-      'review.files': 'Files',
-      'review.images': 'Images',
-      'review.turn': 'Turn {turn}',
-      'review.write': 'Written',
-      'review.edit': 'Edited',
-      'review.patch': 'Patched',
-      'review.edits': '{count} edits',
-      'review.back': 'Back to the review list',
-      'review.open': 'Open',
-      'review.image': 'Image',
-      'review.imageOnly': 'No preview',
-      'review.truncated': 'Preview truncated at {count} KB',
-      'review.running': 'Running',
-      'review.failed': 'Failed',
-      'review.empty': 'No files or images yet',
-      'review.emptyHint': 'Files this turn writes or edits, and every image it reads or captures, appear here.',
-      'review.unavailable': 'Artifact data unavailable',
-      'review.unavailableHint': 'The built-in Trajectory view is not loaded in this profile.',
-      'command.review': 'Review',
-      'command.reviewDetail': 'Files and images captured this turn',
       'command.search': 'Search subcommands',
       'command.empty': 'No subcommands',
       'command.noResults': 'No matching subcommand',
@@ -253,8 +223,6 @@ let layoutService: any = null
       'command.groupHost': 'Host',
       'command.terminal': 'New terminal',
       'command.terminalDetail': 'Open a shell tab in the global bar',
-      'command.editor': 'Editor',
-      'command.editorDetail': 'Open the editor tab in the right sidebar',
       'command.status': 'Status',
       'command.statusDetail': 'Show ttyd, terminal, and editor availability',
       'command.config': 'Config',
@@ -265,7 +233,7 @@ let layoutService: any = null
 
     const zh = {
       'meta.title': '终端与工作区',
-      'meta.description': '终端停靠栏、工作区浏览器、右侧栏编辑器和审查标签，以及 Git 分栏视图。',
+      'meta.description': '终端停靠栏、工作区浏览器，以及带编辑器标签的 Git 分栏视图。',
       'dock.new': '新建终端',
       'dock.close': '关闭终端',
       'dock.empty': '没有打开的终端',
@@ -299,8 +267,6 @@ let layoutService: any = null
       'settings.rightbarHint': '右侧栏获得键盘焦点时显示绿色边框。',
       'settings.flow': '流程视图',
       'settings.flowHint': '以图表显示当前轮次。',
-      'settings.editorTab': '右侧栏编辑器',
-      'settings.editorTabHint': '文件、终端和浏览器旁边的编辑器标签。',
       'settings.gitSplit': 'Git 分栏视图',
       'settings.gitSplitHint': '当会话目录是 Git 仓库时，在对话旁边显示提交、更改文件和差异。',
       'git.title': '仓库',
@@ -368,10 +334,13 @@ let layoutService: any = null
       'git.committed': '已提交 {hash}',
       'git.push': '推送',
       'git.pushed': '已推送。',
+      'git.noUpstream': '当前分支 {branch} 没有上游分支。推送到 origin 并设置上游。',
+      'git.pushUpstream': '设置上游并推送',
       'git.fetch': '获取',
       'git.fetched': '已获取。',
       'git.refreshShort': '刷新',
       'git.views': '对话视图',
+      'git.codeTab': '代码',
       'statusbar.label': '会话状态',
       'statusbar.openPath': '打开文件夹',
       'statusbar.noSession': '没有会话',
@@ -397,25 +366,17 @@ let layoutService: any = null
       'browser.addFolder': '添加文件夹…',
       'browser.ungroupDrop': '拖到此处从分组中移除',
       'header.back': '返回上一个面板',
-      'editor.card': '编辑器',
-      'editor.cardHint': '在右侧栏中运行 Neovim、VS Code 或 noVNC 桌面应用。',
-      'editor.title': '编辑器',
-      'editor.intro': '在你选择之前不会启动任何程序。关闭此标签后它仍会继续运行。',
+      'header.project': '项目',
+      'header.rightbar': '显示或收起右侧栏',
+      'editor.button': '编辑器',
+      'editor.open': '打开编辑器',
+      'editor.menu': '编辑器',
+      'editor.tabs': 'Git 与编辑器',
+      'editor.closeTab': '关闭 {label}',
+      'editor.none': '未配置编辑器',
       'editor.starting': '启动中…',
-      'editor.running': '运行中',
       'editor.unavailable': '不可用',
       'editor.nativeOpened': '已在桌面打开 {label}。',
-      'editor.back': '返回编辑器列表',
-      'editor.switch': '切换编辑器',
-      'editor.shutdown': '关闭应用',
-      'editor.shutdownLabel': '关闭 {label}',
-      'editor.refresh': '重新扫描编辑器',
-      'editor.frame': '编辑器',
-      'editor.type.ttyd': '终端',
-      'editor.type.web': '网页服务',
-      'editor.type.novnc': 'noVNC',
-      'editor.type.native': '桌面应用',
-      'editor.hint': 'Sublime Text、Zed 和 Cursor 没有网页版；在 config.json 中添加 noVNC 地址即可嵌入。',
       'flow.title': '流程',
       'flow.turn': '第 {turn} 轮',
       'flow.plan': '计划',
@@ -474,30 +435,6 @@ let layoutService: any = null
       'flow.task': '任务',
       'flow.selectTurn': '选择轮次',
       'flow.mock': '模拟',
-      'review.title': '审阅',
-      'review.guide': '本轮写入或编辑的文件，以及捕获的全部图片。',
-      'review.counts': '{files} 个文件 · {images} 张图片',
-      'review.turnCounts': '{files} 个文件 · {images} 张图片',
-      'review.files': '文件',
-      'review.images': '图片',
-      'review.turn': '第 {turn} 轮',
-      'review.write': '写入',
-      'review.edit': '编辑',
-      'review.patch': '补丁',
-      'review.edits': '{count} 次编辑',
-      'review.back': '返回审阅列表',
-      'review.open': '打开',
-      'review.image': '图片',
-      'review.imageOnly': '没有预览',
-      'review.truncated': '预览已在 {count} KB 处截断',
-      'review.running': '进行中',
-      'review.failed': '失败',
-      'review.empty': '还没有文件或图片',
-      'review.emptyHint': '本轮写入或编辑的文件，以及读取或捕获的图片，都会出现在这里。',
-      'review.unavailable': '无法获取产物数据',
-      'review.unavailableHint': '当前配置没有加载内置的 Trajectory 视图。',
-      'command.review': '审阅',
-      'command.reviewDetail': '本轮捕获的文件和图片',
       'command.search': '搜索子命令',
       'command.empty': '没有子命令',
       'command.noResults': '没有匹配的子命令',
@@ -505,8 +442,6 @@ let layoutService: any = null
       'command.groupHost': '主机',
       'command.terminal': '新建终端',
       'command.terminalDetail': '在全局栏中打开一个 shell 标签',
-      'command.editor': '编辑器',
-      'command.editorDetail': '在右侧栏中打开编辑器标签',
       'command.status': '状态',
       'command.statusDetail': '显示 ttyd、终端和编辑器的可用性',
       'command.config': '配置',
@@ -680,7 +615,7 @@ let layoutService: any = null
       }
     })()
 
-    const featureConfig = { splitPanes: true, globalBar: true, rightbar: true, flow: true, editorTab: true, gitSplit: true }
+    const featureConfig = { splitPanes: true, globalBar: true, rightbar: true, flow: true, gitSplit: true }
 
     // Status line config is data, not code: segments are ids rendered in order.
     // Add a segment by extending `statusbarSegments` and `segmentNodes` below.
@@ -2186,371 +2121,8 @@ let layoutService: any = null
       return h(Boundary, { onCrash: props.onCrash }, h(ShadowBrowser, props))
     }
 
-    const EDITOR_ID = '@local/dsh-enhance/editor'
-    const EDITOR_API = '/dsh-enhance/editors'
-    const REVIEW_ID = '@local/dsh-enhance/review'
-    const editorPaneStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '10px',
-      height: '100%',
-      minHeight: 0,
-      padding: '14px',
-      overflow: 'auto',
-      background: 'var(--dsw-alias-bg-base)',
-      color: 'var(--dsw-alias-label-primary)',
-      font: 'inherit',
-    }
-    const editorHeaderStyle = { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }
-    const editorCwdStyle = {
-      marginLeft: 'auto',
-      maxWidth: '62%',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-      padding: '2px 8px',
-      border: '1px solid var(--dsw-alias-border-l2)',
-      borderRadius: '999px',
-      fontSize: '11px',
-      color: 'var(--dsw-alias-label-secondary)',
-    }
-    const editorGridStyle = {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
-      gap: '8px',
-    }
-    const editorCardStyle = {
-      display: 'flex',
-      alignItems: 'center',
-      gap: '10px',
-      padding: '10px',
-      border: '1px solid var(--dsw-alias-border-l2)',
-      borderRadius: 'var(--dsw-radius-md)',
-      background: 'var(--dsw-alias-bg-layer-2)',
-      color: 'inherit',
-      font: 'inherit',
-      textAlign: 'left',
-      cursor: 'pointer',
-      transition: 'border-color 0.15s, background 0.15s',
-    }
-    const editorIconStyle = {
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      width: '30px',
-      height: '30px',
-      flex: 'none',
-      borderRadius: '8px',
-      border: '1px solid var(--dsw-alias-border-l2)',
-      background: 'var(--dsw-alias-bg-layer-3)',
-      color: 'var(--dsw-alias-label-secondary)',
-      fontSize: '11px',
-      fontWeight: 700,
-      letterSpacing: '-0.02em',
-    }
-    const editorMetaStyle = { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' }
-    const editorCardCss = `
-      .dsh-editor-card:hover:not(:disabled) {
-        border-color: var(--dsw-alias-state-business-primary);
-        background: var(--dsw-alias-bg-layer-3);
-      }
-      .dsh-editor-card:focus-visible {
-        outline: 2px solid var(--dsw-alias-state-business-primary);
-        outline-offset: 1px;
-      }
-      .dsh-editor-shutdown {
-        position: absolute;
-        top: 4px;
-        right: 4px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 22px;
-        height: 22px;
-        padding: 0;
-        border: 1px solid var(--dsw-alias-border-l2);
-        border-radius: 6px;
-        background: var(--dsw-alias-bg-layer-1);
-        color: var(--dsw-alias-label-secondary);
-        font: inherit;
-        font-size: 12px;
-        line-height: 1;
-        cursor: pointer;
-        opacity: 0;
-        transition: opacity 0.12s, color 0.12s, border-color 0.12s;
-      }
-      .dsh-editor-card-wrap:hover .dsh-editor-shutdown,
-      .dsh-editor-card-wrap:focus-within .dsh-editor-shutdown {
-        opacity: 1;
-      }
-      .dsh-editor-shutdown:hover {
-        color: var(--dsw-alias-state-error-primary);
-        border-color: var(--dsw-alias-state-error-primary);
-      }
-      .dsh-editor-shutdown:focus-visible {
-        opacity: 1;
-        outline: 2px solid var(--dsw-alias-state-business-primary);
-        outline-offset: 1px;
-      }
-      @media (hover: none) {
-        .dsh-editor-shutdown { opacity: 1; }
-      }
-      .dsh-editor-chip {
-        border: 1px solid var(--dsw-alias-border-l2);
-        border-radius: 6px;
-        background: transparent;
-        color: var(--dsw-alias-label-secondary);
-        font: inherit;
-        font-size: 11px;
-        line-height: 16px;
-        padding: 2px 8px;
-        cursor: pointer;
-      }
-      .dsh-editor-chip:hover {
-        background: var(--dsw-alias-interactive-bg-hover);
-        color: var(--dsw-alias-label-primary);
-      }
-    `
 
-    function workspacePathFor(sessionId) {
-      try {
-        const items = workspacesService?.list?.getSnapshot?.()?.items
-        if (!Array.isArray(items)) return undefined
-        const hit = items.find((workspace) => Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId))
-        return typeof hit?.path === 'string' ? hit.path : undefined
-      } catch {
-        return undefined
-      }
-    }
-
-    function shortPath(path) {
-      if (typeof path !== 'string' || path === '') return ''
-      return path.replace(/^\/Users\/[^/]+/u, '~')
-    }
-
-    // The picker is the home view: nothing starts until a card is clicked, and a
-    // running editor is re-attached from its card instead of being restarted.
-    function EditorBody({ t, sessionId }) {
-      const [status, setStatus] = React.useState(null)
-      const [frame, setFrame] = React.useState(null)
-      const [error, setError] = React.useState(null)
-      const [busy, setBusy] = React.useState(null)
-      const [keysThrough, setKeysThrough] = React.useState(false)
-      const iframeRef = React.useRef(null)
-      const cwd = workspacePathFor(sessionId)
-
-      const refresh = React.useCallback(() => {
-        void fetch(EDITOR_API)
-          .then((response) => response.json())
-          .then((data) => {
-            if (data !== null && typeof data === 'object') setStatus(data)
-          })
-          .catch((failure) => setError(String(failure)))
-      }, [])
-
-      React.useEffect(() => {
-        refresh()
-        const timer = setInterval(refresh, 5000)
-        return () => clearInterval(timer)
-      }, [refresh])
-
-      React.useEffect(() => {
-        const onFocusIn = (event) => {
-          if (iframeRef.current !== null && event.target === iframeRef.current) setKeysThrough(true)
-        }
-        const onFocusOut = (event) => {
-          if (iframeRef.current !== null && event.target === iframeRef.current) setKeysThrough(false)
-        }
-        const syncKeysThrough = () => setKeysThrough(iframeRef.current !== null && document.activeElement === iframeRef.current)
-        const onWindowBlur = syncKeysThrough
-        const onWindowFocus = syncKeysThrough
-        document.addEventListener('focusin', onFocusIn)
-        document.addEventListener('focusout', onFocusOut)
-        window.addEventListener('blur', onWindowBlur)
-        window.addEventListener('focus', onWindowFocus)
-        return () => {
-          document.removeEventListener('focusin', onFocusIn)
-          document.removeEventListener('focusout', onFocusOut)
-          window.removeEventListener('blur', onWindowBlur)
-          window.removeEventListener('focus', onWindowFocus)
-        }
-      }, [])
-
-      // While the IDE owns the keyboard, DSH stops intercepting shortcuts so every key reaches it.
-      React.useEffect(() => {
-        if (shortcutsService === null || typeof shortcutsService.recording !== 'function') return
-        void Promise.resolve(shortcutsService.recording(keysThrough)).catch(() => {})
-        return () => { void Promise.resolve(shortcutsService.recording(false)).catch(() => {}) }
-      }, [keysThrough])
-
-      const open = async (editor) => {
-        setBusy(editor.id)
-        setError(null)
-        try {
-          const response = await fetch(EDITOR_API, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ op: 'start', editor: editor.id, cwd }),
-          })
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.error ?? 'start failed')
-          if (data.native === true) setFrame({ native: true, label: data.label ?? editor.label })
-          else setFrame({ editorId: editor.id, label: editor.label, url: data.url })
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure))
-        } finally {
-          setBusy(null)
-        }
-      }
-
-      const shutdown = async (editorId) => {
-        setBusy(editorId)
-        setError(null)
-        try {
-          const response = await fetch(EDITOR_API, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ op: 'stop', editorId }),
-          })
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.error ?? 'stop failed')
-          setFrame((current) => (current !== null && current.editorId === editorId ? null : current))
-          refresh()
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure))
-        } finally {
-          setBusy(null)
-        }
-      }
-
-      const styleTag = h('style', {}, editorCardCss)
-
-      if (frame !== null && frame.url !== undefined) {
-        return h('div', {
-          style: { display: 'flex', flexDirection: 'column', flex: '1', minHeight: 0, height: '100%' },
-        },
-        styleTag,
-        h('div', {
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            flex: 'none',
-            padding: '6px 10px',
-            borderBottom: '1px solid var(--dsw-alias-border-l2)',
-          },
-        },
-        h('span', {
-          style: { fontSize: '12px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-        }, frame.label),
-        h('span', { style: { flex: '1' } }),
-        h('button', {
-          type: 'button',
-          className: 'dsh-editor-chip',
-          onClick: () => setFrame(null),
-        }, t('editor.switch')),
-        h('button', {
-          type: 'button',
-          className: 'dsh-editor-chip',
-          disabled: busy !== null,
-          onClick: () => { void shutdown(frame.editorId) },
-        }, t('editor.shutdown'))),
-        h('iframe', {
-          ref: iframeRef,
-          src: frame.url,
-          title: t('editor.frame'),
-          allow: 'clipboard-read; clipboard-write; fullscreen',
-          style: { flex: '1', width: '100%', minHeight: 0, border: 'none', background: '#17191d' },
-        }))
-      }
-
-      if (frame !== null && frame.native === true) {
-        return h('div', { style: editorPaneStyle },
-          styleTag,
-          h('div', { style: { fontSize: '13px' } }, t('editor.nativeOpened').replace('{label}', frame.label)),
-          h('button', {
-            type: 'button',
-            onClick: () => setFrame(null),
-            style: { ...editorCardStyle, width: 'fit-content' },
-          }, t('editor.back')),
-        )
-      }
-
-      const editors = status !== null && Array.isArray(status.editors) ? status.editors : []
-      const running = new Set(status !== null && Array.isArray(status.running) ? status.running.map((item) => item.editorId) : [])
-      return h('div', { style: editorPaneStyle },
-        styleTag,
-        h('div', { style: editorHeaderStyle },
-          h('span', { style: { fontSize: '13px', fontWeight: 600 } }, t('editor.title')),
-          cwd !== undefined ? h('span', { style: editorCwdStyle, title: cwd }, shortPath(cwd)) : null,
-          h('button', {
-            type: 'button',
-            title: t('editor.refresh'),
-            'aria-label': t('editor.refresh'),
-            onClick: refresh,
-            style: { ...editorCardStyle, padding: '4px 8px', width: 'fit-content', fontSize: '12px' },
-          }, '↻'),
-        ),
-        h('div', { style: editorMetaStyle }, t('editor.intro')),
-        error !== null
-          ? h('div', { role: 'alert', style: { fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)' } }, error)
-          : null,
-        editors.length === 0
-          ? h('div', { style: editorMetaStyle }, status === null ? t('editor.starting') : t('editor.hint'))
-          : h('div', { style: editorGridStyle }, editors.map((editor) => {
-              const isRunning = running.has(editor.id)
-              const dot = isRunning
-                ? 'var(--dsw-alias-state-business-primary)'
-                : editor.available === true ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-border-l3)'
-              return h('div', {
-                key: editor.id,
-                className: 'dsh-editor-card-wrap',
-                style: { position: 'relative' },
-              },
-              h('button', {
-                type: 'button',
-                className: 'dsh-editor-card',
-                disabled: editor.available !== true || busy !== null,
-                title: editor.available === true ? editor.label : (editor.reason ?? t('editor.unavailable')),
-                onClick: () => { if (editor.available === true) void open(editor) },
-                style: {
-                  ...editorCardStyle,
-                  width: '100%',
-                  paddingRight: isRunning ? '30px' : '10px',
-                  cursor: editor.available === true ? 'pointer' : 'not-allowed',
-                  opacity: editor.available === true ? 1 : 0.55,
-                },
-              },
-              h('span', { style: editorIconStyle }, editor.icon ?? editor.label.slice(0, 2)),
-              h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
-                h('span', { style: { fontSize: '13px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, editor.label),
-                h('span', { style: editorMetaStyle },
-                  busy === editor.id ? t('editor.starting')
-                    : isRunning ? t('editor.running')
-                      : editor.available === true ? t('editor.type.' + editor.type)
-                        : (editor.reason ?? t('editor.unavailable'))),
-              ),
-              h('span', { style: { width: '7px', height: '7px', flex: 'none', borderRadius: '50%', background: dot } }),
-              ),
-              isRunning
-                ? h('button', {
-                  type: 'button',
-                  className: 'dsh-editor-shutdown',
-                  title: t('editor.shutdown'),
-                  'aria-label': t('editor.shutdownLabel').replace('{label}', editor.label),
-                  disabled: busy !== null,
-                  onClick: (event) => {
-                    event.stopPropagation()
-                    void shutdown(editor.id)
-                  },
-                }, '\u23fb')
-                : null)
-            })),
-        h('div', { style: { marginTop: 'auto', ...editorMetaStyle } }, t('editor.hint')),
-      )
-    }
-
-    const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'layout', 'remote', 'remote.session']
+    const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'sidebarRight', 'shortcuts', 'layout', 'remote', 'remote.session']
 
     function DecoratorStyle() {
       const [decorators, setDecorators] = React.useState({ tools: {}, variants: {} })
@@ -2601,7 +2173,6 @@ let layoutService: any = null
         ['statusbar', t('settings.statusbar'), t('settings.statusbarHint')],
         ['rightbar', t('settings.rightbar'), t('settings.rightbarHint')],
         ['flow', t('settings.flow'), t('settings.flowHint')],
-        ['editorTab', t('settings.editorTab'), t('settings.editorTabHint')],
         ['gitSplit', t('settings.gitSplit'), t('settings.gitSplitHint')],
         ['virtualGroups', t('settings.virtualGroups'), t('settings.virtualGroupsHint')],
         ['splitPanes', t('settings.splitPanes'), t('settings.splitPanesHint')],
@@ -2672,6 +2243,7 @@ let layoutService: any = null
       .dsh-enhance-back { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-right: 4px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
       .dsh-enhance-back:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
       .dsh-enhance-back:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+      .dsh-enhance-project { display: inline-flex; align-items: center; max-width: 200px; margin-right: 8px; padding: 2px 8px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     `
 
     // The host clears the selected panel when a Session opens, so remember the
@@ -2679,16 +2251,37 @@ let layoutService: any = null
     // unmounts while a panel is shown, so the memory lives outside the component.
     let lastPanelId: any = null
 
-    function BackToPanel({ usePanelInfo, t }) {
+    function HeaderLeading({ usePanelInfo, useSessions, useWorkspaces, t }) {
       const panel = usePanelInfo((state) => state.activePanelId)
+      const sessions = useSessions((state) => state)
+      const workspaces = useWorkspaces((state) => state.items)
       const [failed, setFailed] = React.useState(false)
       React.useEffect(() => {
         if (panel !== null) setFailed(false)
       }, [panel])
-      if (panel !== null || lastPanelId === null || failed) return null
+      const currentId = (Object.values(sessions.byId) as any[]).find((session) => (session.retainedBy?.mainView ?? 0) > 0)?.id
+      const summary = currentId === undefined ? undefined : sessions.byId[currentId]
+      const workspace = currentId === undefined || !Array.isArray(workspaces)
+        ? undefined
+        : workspaces.find((item) => Array.isArray(item.sessionIds) && item.sessionIds.includes(currentId))
+      const project = workspace !== undefined
+        ? String(workspace.title || workspace.path)
+        : typeof summary?.cwd === 'string' && summary.cwd !== ''
+          ? summary.cwd.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? ''
+          : ''
+      const projectPath = workspace !== undefined ? String(workspace.path || project) : summary?.cwd
+      const back = panel === null && lastPanelId !== null && !failed
+      if (project === '' && !back) return null
       return h(React.Fragment, null,
         h('style', null, backCss),
-        h('button', {
+        project === ''
+          ? null
+          : h('span', {
+              className: 'dsh-enhance-project',
+              title: String(projectPath ?? project),
+              'aria-label': t('header.project') + ': ' + project,
+            }, project),
+        back ? h('button', {
           type: 'button',
           className: 'dsh-enhance-back',
           title: t('header.back'),
@@ -2701,13 +2294,12 @@ let layoutService: any = null
               setFailed(true)
             }
           },
-        }, '\u2190'))
+        }, '\u2190') : null)
     }
 
     function apply(ctx) {
       sidebarRight = ctx.sidebarRight
       layoutService = ctx.layout
-      workspacesService = ctx.workspaces
       shortcutsService = ctx.shortcuts
       ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-enhance: dictionaries')
       const t = ctx.locale.bind(NS)
@@ -2725,8 +2317,8 @@ let layoutService: any = null
         () => ctx.slots.inject('conversation.header.leading', () => ctx.slots.register({
           name: 'conversation.header.leading',
           locale: NS,
-        }, BackToPanel)),
-        'dsh-enhance: session back button',
+        }, HeaderLeading)),
+        'dsh-enhance: header project name',
       )
 
       ctx.effect(
@@ -2839,10 +2431,6 @@ let layoutService: any = null
             }),
             options: async () => [
               { id: 'terminal', label: t('command.terminal'), detail: t('command.terminalDetail'), group: { name: 'open', label: t('command.groupOpen') } },
-              ...(featureConfig.editorTab === false ? [] : [
-                { id: 'editor', label: t('command.editor'), detail: t('command.editorDetail'), group: { name: 'open', label: t('command.groupOpen') } },
-              ]),
-              { id: 'review', label: t('command.review'), detail: t('command.reviewDetail'), group: { name: 'open', label: t('command.groupOpen') } },
               { id: 'status', label: t('command.status'), detail: t('command.statusDetail'), group: { name: 'host', label: t('command.groupHost') } },
               { id: 'config', label: t('command.config'), detail: t('command.configDetail'), group: { name: 'host', label: t('command.groupHost') } },
             ],
@@ -2855,14 +2443,6 @@ let layoutService: any = null
                   const created = await dockStore.create(shell)
                   if (created !== undefined) addGlobalTab({ id: created.id, kind: 'terminal', title: created.title, url: created.url })
                 })()
-              }
-              if (option.id === 'editor') {
-                sidebarRight.openTab('editor')
-                return
-              }
-              if (option.id === 'review') {
-                sidebarRight.openTab('review')
-                return
               }
               return submit(session, `/enhance ${option.id}`)
             },
@@ -2912,7 +2492,6 @@ let layoutService: any = null
         featureConfig.globalBar = settings.globalBar !== false
         featureConfig.rightbar = settings.rightbar !== false
         featureConfig.flow = settings.flow !== false
-        featureConfig.editorTab = settings.editorTab !== false
         featureConfig.gitSplit = settings.gitSplit !== false
 
         // The shell registers before the optional views: one failing view must
@@ -2938,60 +2517,21 @@ let layoutService: any = null
           }, 'dsh-enhance: rightbar focus ring')
         }
 
-        if (featureConfig.editorTab) {
-          ctx.effect(() => ctx.sidebarRightTabs.register({
-            id: EDITOR_ID,
-            kind: 'editor',
-            multiple: true,
-            keepMounted: true,
-            title: () => t('editor.title'),
-            guide: [{
-              id: 'editor',
-              order: 10,
-              title: () => t('editor.card'),
-              description: () => t('editor.cardHint'),
-            }],
-          }), 'dsh-enhance: editor tab type')
-          ctx.effect(
-            () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-              name: 'sidebar.right.pane.tab',
-              key: EDITOR_ID,
-              locale: NS,
-            }, EditorBody)),
-            'dsh-enhance: editor tab body',
-          )
-        }
-
-        ctx.effect(() => ctx.sidebarRightTabs.register({
-          id: REVIEW_ID,
-          kind: 'review',
-          multiple: false,
-          keepMounted: true,
-          title: () => t('review.title'),
-          guide: [{
-            id: 'review',
-            order: 20,
-            title: () => t('review.title'),
-            description: () => t('review.guide'),
-          }],
-        }), 'dsh-enhance: review tab type')
-        ctx.effect(
-          () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-            name: 'sidebar.right.pane.tab',
-            key: REVIEW_ID,
-            locale: NS,
-            inject: (sessionId) => ({
-              loadImage: (attachment) => {
-                const service = ctx.get('uiConversation')
-                if (service === undefined || typeof service.imageUrl !== 'function') {
-                  return Promise.reject(new Error('image service unavailable'))
-                }
-                return service.imageUrl(sessionId, attachment)
-              },
-            }),
-          }, ReviewView)),
-          'dsh-enhance: review tab body',
-        )
+        // The rightbar Start guide keeps Files only: hide the built-in browser and
+        // terminal tiles plus the pin/More tools menu they feed.
+        // shortcut: host markup is matched by data attribute, revisit after a DSH upgrade.
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.dataset.dshEnhance = 'rightbar-guide'
+          style.textContent = [
+            '[data-sidebar-right-guide] [data-sidebar-right-guide-entry="browser"],',
+            '[data-sidebar-right-guide] [data-sidebar-right-guide-entry="terminal"] { display: none; }',
+            '[data-sidebar-right-guide] > [class*="moreAnchor"],',
+            '[data-sidebar-right-guide] > button[aria-haspopup="menu"] { display: none; }',
+          ].join('\n')
+          document.head.appendChild(style)
+          return () => style.remove()
+        }, 'dsh-enhance: rightbar guide filter')
 
         if (featureConfig.flow) {
           ctx.effect(
@@ -3014,6 +2554,8 @@ let layoutService: any = null
             let checkedCwd = null
             let present = false
             let token = 0
+            let retry: ReturnType<typeof setTimeout> | null = null
+            let tries = 0
             const sync = () => {
               const state = ctx.sessions.list.getSnapshot()
               if (state === null || typeof state !== 'object' || state.phase !== 'ready') return
@@ -3036,6 +2578,7 @@ let layoutService: any = null
               const cwd = typeof current?.cwd === 'string' ? current.cwd : ''
               if (cwd === checkedCwd) return
               checkedCwd = cwd
+              tries = 0
               const mine = ++token
               const settle = (found) => {
                 if (mine !== token || found === present) return
@@ -3052,6 +2595,22 @@ let layoutService: any = null
                         views: (ctx.slots.entries?.('conversation.view') ?? [])
                           .filter((entry) => typeof entry.options.id === 'string')
                           .map((entry) => ({ id: entry.options.id, label: entry.options.label ?? entry.options.id })),
+                        onToggleSidebar: () => {
+                          if (sidebarRight === null) return
+                          try {
+                            sidebarRight.toggleExpanded()
+                          } catch {
+                            // No on-screen Session owns a surface yet; nothing to toggle.
+                          }
+                        },
+                        isSidebarOpen: () => sidebarRight?.isExpanded() === true,
+                        onEditorKeys: (captured: boolean) => {
+                          try {
+                            void Promise.resolve(shortcutsService?.recording?.(captured)).catch(() => {})
+                          } catch {
+                            // No shortcut service in this composition.
+                          }
+                        },
                       }),
                     }, GitSplit))
                   }
@@ -3066,7 +2625,21 @@ let layoutService: any = null
               }
               void fetch('/dsh-enhance/git?op=repo&cwd=' + encodeURIComponent(cwd))
                 .then((response) => response.json())
-                .then((data) => settle(typeof data?.root === 'string'))
+                .then((data) => {
+                  const found = typeof data?.root === 'string'
+                  settle(found)
+                  // A new project can run `git init` just after its Session
+                  // starts. Re-check instead of hiding the split for good.
+                  if (!found && mine === token && tries < GIT_REPO_RETRIES) {
+                    tries += 1
+                    if (retry !== null) clearTimeout(retry)
+                    retry = setTimeout(() => {
+                      retry = null
+                      checkedCwd = null
+                      sync()
+                    }, GIT_REPO_RETRY_MS)
+                  }
+                })
                 .catch(() => {
                   checkedCwd = null
                   settle(false)
@@ -3076,6 +2649,7 @@ let layoutService: any = null
             const off = ctx.sessions.list.subscribe(sync)
             return () => {
               off()
+              if (retry !== null) clearTimeout(retry)
               if (dispose !== null) dispose()
             }
           }, 'dsh-enhance: git split')

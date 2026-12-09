@@ -1,6 +1,6 @@
 # AGENTS.md — DSH plugins workspace
 
-Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, six independent plugin packages, no root `package.json`.
+Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, five independent plugin packages, no root `package.json`.
 
 | Package | Entry | Language today |
 | --- | --- | --- |
@@ -8,7 +8,6 @@ Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, six independent plugi
 | `dsh-fashlight` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-linear` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-notification` | `index.ts`, `client.js` | TypeScript host, JS client |
-| `dsh-obsidiant` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `simsa` | `index.js` | JavaScript (legacy) |
 | `turn-stats` | `index.ts`, `client.js` | TypeScript host, JS client |
 
@@ -138,7 +137,7 @@ Client popup, only when the plugin has a client half:
 ```bash
 cd /Users/tuevo/.dsh/plugins
 (cd dsh-enhance && npx tsc --noEmit && npm run build)
-for p in dsh-fashlight dsh-linear dsh-notification dsh-obsidiant turn-stats; do (cd $p && npx tsc --noEmit); done
+for p in dsh-fashlight dsh-linear dsh-notification turn-stats; do (cd $p && npx tsc --noEmit); done
 ```
 
 Every converted package carries `"typecheck": "tsc --noEmit"`. A `.ts` entry also needs a load check from the profile directory, which exercises exports resolution, the symlink, and Node type stripping:

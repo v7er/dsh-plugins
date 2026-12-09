@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Bottom terminal dock, workspace browser, right-sidebar editor and review tabs, and a Git split view.",
+  "description": "Bottom terminal dock, workspace browser, and a Git split view with editor tabs.",
   "scripts": {
     "build": "vite build --config vite.config.ts && vite build --config vite.host.config.ts",
     "build:client": "vite build --config vite.config.ts",

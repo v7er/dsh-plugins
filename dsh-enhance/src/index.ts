@@ -97,9 +97,6 @@ interface EnhanceCommandScope {
 const EDITOR_DEFAULTS: EditorDef[] = [
   { id: 'nvim', type: 'ttyd', label: 'Neovim', command: findCommand(['/opt/homebrew/bin/nvim', '/usr/local/bin/nvim', 'nvim']), icon: 'N', color: '#57a143' },
   { id: 'vscode', type: 'web', label: 'VS Code', command: findCommand(['/opt/homebrew/bin/code', '/usr/local/bin/code', '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code']), icon: 'VS', color: '#007acc' },
-  { id: 'cursor', type: 'native', label: 'Cursor', app: 'Cursor', command: findCommand(['/Applications/Cursor.app/Contents/Resources/app/bin/cursor']), icon: 'C', color: '#2b2b2b' },
-  { id: 'sublime', type: 'native', label: 'Sublime Text', app: 'Sublime Text', command: findCommand(['/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl']), icon: 'S', color: '#ff9800' },
-  { id: 'zed', type: 'native', label: 'Zed', app: 'Zed', command: findCommand(['/Applications/Zed.app/Contents/MacOS/cli', 'zed']), icon: 'Z', color: '#084ccf' },
 ]
 
 function normalizeEditors(raw: any): EditorDef[] {
@@ -384,7 +381,6 @@ export function apply(ctx: any, config: any = {}) {
       splitPanes: raw.splitPanes !== false,
       rightbar: raw.rightbar !== false,
       flow: raw.flow !== false,
-      editorTab: raw.editorTab !== false,
       gitSplit: raw.gitSplit !== false,
     }
   }
@@ -702,7 +698,7 @@ export function apply(ctx: any, config: any = {}) {
     return { editorId: def.id, url: entry.url }
   }
 
-  const commandHelp = 'Subcommands: status, terminal [shell], editor [id], review, stop <terminal|editor> <id>, config'
+  const commandHelp = 'Subcommands: status, terminal [shell], editor [id], stop <terminal|editor> <id>, config'
 
   const runCommand = async (rawInput: string): Promise<{ kind: 'success' | 'error'; text: string }> => {
     const parts = rawInput.trim().split(/\s+/).filter((part) => part !== '')
@@ -724,7 +720,6 @@ export function apply(ctx: any, config: any = {}) {
       return { kind: 'success', text: `Terminal ${terminal.id} ready: ${terminal.url}` }
     }
     if (sub === 'editor') {
-      if (readConfig().editorTab === false) return { kind: 'error', text: 'Editor tab is disabled in settings.' }
       const id = parts[1] ?? editorDefs().find((editor) => editorAvailability(editor).available)?.id
       if (id === undefined) return { kind: 'error', text: 'No editor is available.' }
       const started = await startEditor(id)
@@ -732,9 +727,6 @@ export function apply(ctx: any, config: any = {}) {
         kind: 'success',
         text: started.url !== undefined ? `${id} ready: ${started.url}` : `${id} opened on your desktop.`,
       }
-    }
-    if (sub === 'review') {
-      return { kind: 'success', text: 'Review opens in the right sidebar: select the Review tab, or run /enhance and pick Review.' }
     }
     if (sub === 'stop') {
       const kind = parts[1]
@@ -755,8 +747,8 @@ export function apply(ctx: any, config: any = {}) {
   ctx.inject(['commands'], (scope: EnhanceCommandScope) => {
     scope.effect(() => scope.commands.register({
       name: 'enhance',
-      description: 'Open a terminal, editor, or review, or report dsh-enhance status',
-      input: { hint: '<status|terminal|editor|review|stop|config>' },
+      description: 'Open a terminal or editor, or report dsh-enhance status',
+      input: { hint: '<status|terminal|editor|stop|config>' },
       handler: ({ rawInput }) => runCommand(rawInput),
     }), 'dsh-enhance: /enhance command')
   })
@@ -996,10 +988,23 @@ export function apply(ctx: any, config: any = {}) {
             return
           }
           if (op === 'push') {
-            const output = await runGit(repo.root, ['push'], 60_000)
-            const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
-            sendJson(res, 200, { ok: true, message })
-            return
+            const setUpstream = body.upstream === true
+            try {
+              const output = await runGit(repo.root, setUpstream
+                ? ['push', '--set-upstream', 'origin', repo.branch]
+                : ['push'], 60_000)
+              const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
+              sendJson(res, 200, { ok: true, message })
+              return
+            } catch (error) {
+              // A branch with no tracking remote is not a failed push: the pane
+              // offers the --set-upstream retry instead of a red notice.
+              const failure = error as { stderr?: unknown } | null
+              const text = typeof failure?.stderr === 'string' ? failure.stderr : (error instanceof Error ? error.message : '')
+              if (setUpstream || repo.branch === '' || repo.branch === 'HEAD' || !/has no upstream branch/u.test(text)) throw error
+              sendJson(res, 200, { ok: false, warning: 'no-upstream', branch: repo.branch })
+              return
+            }
           }
           if (op === 'fetch') {
             await runGit(repo.root, ['fetch'], 60_000)

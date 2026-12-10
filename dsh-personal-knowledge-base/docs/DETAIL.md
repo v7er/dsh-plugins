@@ -12,7 +12,7 @@ Empty folders appear in the tree. Notes remain ordinary `.md` files. The panel r
 
 ## Editor
 
-The editor and the preview both use Milkdown. Write, Split, and Preview views share the same rendering. Undo and redo work in the rich editor. Source mode shows raw Markdown with syntax highlighting, find, and the note link picker. Changes autosave after a short pause, and `Cmd/Ctrl+S` saves immediately. `Cmd/Ctrl+K` opens the command palette. Source mode has the formatting toolbar for headings, emphasis, links, lists, quotes, code, tables, and a Mermaid starter diagram.
+The editor and the preview both use Milkdown. Write, Split, and Preview views share the same rendering. Undo and redo work in the rich editor. Source mode shows raw Markdown with a Dracula syntax theme, find, and the note link picker. The rich editor uses Vim keybindings by default: press i to insert, Esc for normal, and use the V toolbar toggle to disable Vim. Changes autosave after a short pause, and `Cmd/Ctrl+S` saves immediately. `Cmd/Ctrl+K` opens the command palette. Source mode has the formatting toolbar for headings, emphasis, links, lists, quotes, code, tables, and a Mermaid starter diagram.
 
 Markdown support includes headings, lists, task lists, tables, block quotes, callouts, fenced code, links, wikilinks, images, and Mermaid diagrams. Raw HTML is escaped rather than executed. Paste or drop an image to add it to `assets` beside the note.
 

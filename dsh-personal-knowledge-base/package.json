@@ -49,7 +49,9 @@
     "@milkdown/prose": "^7.25.0",
     "@milkdown/react": "^7.25.0",
     "@milkdown/utils": "^7.25.0",
-    "mermaid": "^12.4.1"
+    "mermaid": "^12.4.1",
+    "prosemirror-history": "^1.5.3",
+    "vim-prosemirror": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

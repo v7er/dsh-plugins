@@ -28,7 +28,7 @@ Acceptance: open a note, see the same text in Write and Preview, edit and save, 
 
 ### M1. Writing
 
-Status: complete. Milkdown renders the rich editor and preview. Source mode adds Markdown syntax highlighting. Undo and redo are wired. Command palette, tab restore, backlinks, trash, image upload, outline, in-note find, and the link picker are in.
+Status: complete. Milkdown renders the rich editor and preview. Source mode uses a Dracula Markdown theme. Vim keybindings are available in the rich editor. Undo and redo are wired. Command palette, tab restore, backlinks, trash, image upload, outline, in-note find, and the link picker are in.
 
 - Markdown toolbar with headings, bold, italic, link, list, quote, code, table, Mermaid.
 - Find in note with next and previous match.

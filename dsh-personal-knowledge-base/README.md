@@ -7,7 +7,7 @@ A local Markdown knowledge base inside DeepSeek Harness. Pick any folder, browse
 - Keeps the vault on disk. There is no database, import step, or cloud account.
 - Shows a compact vault tree with folders, including empty folders, notes, search, and tabbed editing.
 - Uses Milkdown for the rich editor and the preview panel, with a Markdown source mode.
-- Source mode has syntax highlighting. Undo and redo work in the rich editor.
+- Source mode uses a Dracula syntax theme. Vim keybindings are on by default in the rich editor, with a V toggle and a NORMAL/INSERT badge. Undo and redo work in both.
 - Adds a Knowledge tab to the right sidebar for browsing and previewing notes. Open in main switches to the editor. The topbar bookmark button opens the right tab from the main panel.
 - Restores open tabs after reload.
 - Command palette for notes and actions (`Cmd/Ctrl+K`).

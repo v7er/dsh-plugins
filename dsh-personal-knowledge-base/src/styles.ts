@@ -325,7 +325,7 @@ export const CSS = `
 .kb-diagram-error-title { margin: 0 0 4px; font-weight: 600; }
 .kb-diagram-error pre { margin: 0; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); white-space: pre-wrap; }
 .kb-preview-empty { padding: 32px clamp(20px, 5vw, 48px); color: var(--dsw-alias-label-tertiary); }
-.kb-preview-fallback { margin: 0; padding: 24px clamp(20px, 5vw, 48px); color: var(--dsw-alias-label-primary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-preview-fallback { margin: 0; padding: 24px clamp(20px, 5vw, 48px); color: #f8f8f2; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .kb-findbar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); }
 .kb-findbar-label { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
@@ -556,36 +556,37 @@ export const CSS = `
 .kb-right .kb-preview { max-width: none; padding: 16px; }
 .kb-right-empty { padding: 16px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 
-.kb-source-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--dsw-alias-bg-base); }
-.kb-source-highlight { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 24px clamp(20px, 5vw, 48px) 48px; overflow: hidden; pointer-events: none; color: var(--dsw-alias-label-primary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.kb-source-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #282a36; }
+.kb-source-highlight { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 24px clamp(20px, 5vw, 48px) 48px; overflow: hidden; pointer-events: none; color: #f8f8f2; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .kb-source-highlight code { font: inherit; }
-.kb-source-input { position: absolute; inset: 0; z-index: 2; flex: none; width: 100%; height: 100%; padding: 24px clamp(20px, 5vw, 48px) 48px; border: 0; border-radius: 0; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--dsw-alias-state-success-primary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; tab-size: 2; overflow-wrap: anywhere; resize: none; overflow: auto; }
-.kb-source-input::placeholder { color: var(--dsw-alias-label-tertiary); -webkit-text-fill-color: var(--dsw-alias-label-tertiary); }
-.kb-source-input::selection { background: var(--dsw-alias-interactive-bg-active); color: transparent; -webkit-text-fill-color: transparent; }
-.md-heading { color: var(--dsw-alias-label-primary); font-weight: 600; }
-.md-heading-marker { color: var(--dsw-alias-state-success-primary); font-weight: 600; }
-.md-strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
-.md-em { color: var(--dsw-alias-label-primary); font-style: italic; }
-.md-strike { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }
-.md-code { color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 2px; }
-.md-link { color: var(--dsw-alias-link); }
-.md-wikilink { color: var(--dsw-alias-state-business-primary); }
-.md-tag { color: var(--dsw-alias-state-business-primary); }
-.md-quote { color: var(--dsw-alias-label-secondary); }
-.md-quote-marker { color: var(--dsw-alias-label-tertiary); }
-.md-list-marker { color: var(--dsw-alias-state-success-primary); }
-.md-task { color: var(--dsw-alias-label-secondary); }
-.md-fence, .md-fence-line { color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-bg-layer-2); }
-.md-rule { color: var(--dsw-alias-label-tertiary); }
+.kb-source-input { position: absolute; inset: 0; z-index: 2; flex: none; width: 100%; height: 100%; scrollbar-width: none; padding: 24px clamp(20px, 5vw, 48px) 48px; border: 0; border-radius: 0; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: #50fa7b; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.7; tab-size: 2; overflow-wrap: anywhere; resize: none; overflow: auto; }
+.kb-source-input::-webkit-scrollbar { display: none; }
+.kb-source-input::placeholder { color: #6272a4; -webkit-text-fill-color: #6272a4; }
+.kb-source-input::selection { background: #44475a; color: transparent; -webkit-text-fill-color: transparent; }
+.md-heading { color: #f1fa8c; font-weight: 600; }
+.md-heading-marker { color: #ff79c6; font-weight: 600; }
+.md-strong { color: #f8f8f2; font-weight: 600; }
+.md-em { color: #f8f8f2; font-style: italic; }
+.md-strike { color: #6272a4; text-decoration: line-through; }
+.md-code { color: #50fa7b; background: #44475a; border-radius: 2px; }
+.md-link { color: #8be9fd; }
+.md-wikilink { color: #bd93f9; }
+.md-tag { color: #ffb86c; }
+.md-quote { color: #6272a4; }
+.md-quote-marker { color: #ff79c6; }
+.md-list-marker { color: #ff79c6; }
+.md-task { color: #f1fa8c; }
+.md-fence, .md-fence-line { color: #f1fa8c; background: #21222c; }
+.md-rule { color: #6272a4; }
 
 /* Reading surface: quiet paper, generous rhythm, host tokens only. */
 .kb-milkdown-preview .ProseMirror {
   max-width: 760px;
-  margin: 16px auto;
+  margin: 0 auto;
   padding: 32px 40px 56px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-layer-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 13px;
   line-height: 1.8;
 }
@@ -620,6 +621,24 @@ export const CSS = `
 .kb-right .kb-milkdown-preview .ProseMirror h1 { font-size: 18px; line-height: 26px; }
 .kb-right .kb-milkdown-preview .ProseMirror h2 { font-size: 15px; line-height: 22px; }
 @media (max-width: 720px) {
-  .kb-milkdown-preview .ProseMirror { margin: 8px; padding: 20px 16px 40px; }
+  .kb-milkdown-preview .ProseMirror { margin: 0; padding: 20px 16px 40px; }
 }
+
+.kb-vim-toggle span { font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.kb-vim-toggle[aria-pressed="true"] { color: #282a36; background: #50fa7b; }
+.kb-vim-badge { position: absolute; right: 10px; bottom: 10px; z-index: 4; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code); font-size: 11px; line-height: 16px; letter-spacing: .04em; pointer-events: none; }
+.kb-vim-normal { color: var(--dsw-alias-state-success-primary); }
+.kb-vim-insert { color: var(--dsw-alias-link); }
+.kb-vim-visual, .kb-vim-visual-line { color: var(--dsw-alias-state-warn-primary); }
+.kb-vim-replace { color: var(--dsw-alias-state-error-primary); }
+.kb-milkdown .ProseMirror.vim-mode-normal, .kb-milkdown .ProseMirror.vim-mode-visual, .kb-milkdown .ProseMirror.vim-mode-visual-line { caret-color: transparent; }
+.kb-milkdown .ProseMirror.vim-mode-insert, .kb-milkdown .ProseMirror.vim-mode-replace { caret-color: var(--dsw-alias-state-success-primary); }
+.vim-block-cursor { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-label-primary-inverted); border-radius: 2px; }
+.vim-block-cursor-eol { background: var(--dsw-alias-label-primary); border-radius: 2px; }
+.vim-visual-selection, .vim-visual-selection-line { background: var(--dsw-alias-interactive-bg-active); }
+.kb-milkdown .vim-search-bar { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-top: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); font-family: var(--ds-font-family-code); font-size: 12px; min-height: 28px; }
+.kb-milkdown .vim-search-prefix { color: var(--dsw-alias-label-tertiary); }
+.kb-milkdown .vim-search-input, .kb-milkdown .vim-search-cursor { color: var(--dsw-alias-label-primary); }
+.kb-milkdown .vim-search-match { background: var(--dsw-alias-state-warn-primary); }
+.kb-milkdown .vim-search-match-current { background: var(--dsw-alias-state-business-primary); }
 `

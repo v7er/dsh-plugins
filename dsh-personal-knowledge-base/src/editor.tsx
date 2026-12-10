@@ -1,4 +1,4 @@
-import { Editor, defaultValueCtx, editorViewOptionsCtx, rootCtx } from '@milkdown/core'
+import { Editor, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, rootCtx } from '@milkdown/core'
 import { clipboard } from '@milkdown/plugin-clipboard'
 import { cursor } from '@milkdown/plugin-cursor'
 import { history, redoCommand, undoCommand } from '@milkdown/plugin-history'
@@ -8,6 +8,8 @@ import { gfm } from '@milkdown/preset-gfm'
 import { Milkdown, MilkdownProvider, useEditor } from '@milkdown/react'
 import { $prose, callCommand, replaceAll } from '@milkdown/utils'
 import { Plugin } from '@milkdown/prose/state'
+import { redo as historyRedo, undo as historyUndo } from 'prosemirror-history'
+import { createVimPlugin, getVimStateFromEditorState } from 'vim-prosemirror'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import mermaid from 'mermaid'
 import { Icon, type IconName } from './icons.tsx'
@@ -67,17 +69,18 @@ const TOOLS: ToolAction[] = [
   { id: 'diagram', labelKey: 'editor.diagram', icon: 'sitemap' },
 ]
 
-function MilkdownNote({ markdown, notePath, resolveAsset, onChange, onOpenWikilink, onOpenNoteLink }: {
+function MilkdownNote({ markdown, notePath, resolveAsset, onChange, onOpenWikilink, onOpenNoteLink, vim }: {
   markdown: string
   notePath: string
   resolveAsset: (source: string) => string
   onChange: (markdown: string) => void
   onOpenWikilink: (target: string) => void
   onOpenNoteLink: (href: string) => void
+  vim: boolean
 }): ReactNode {
   return (
     <MilkdownProvider>
-      <MilkdownSurface markdown={markdown} notePath={notePath} resolveAsset={resolveAsset} onChange={onChange} onOpenWikilink={onOpenWikilink} onOpenNoteLink={onOpenNoteLink} />
+      <MilkdownSurface markdown={markdown} notePath={notePath} resolveAsset={resolveAsset} onChange={onChange} onOpenWikilink={onOpenWikilink} onOpenNoteLink={onOpenNoteLink} vim={vim} />
     </MilkdownProvider>
   )
 }
@@ -104,7 +107,7 @@ export function MilkdownPreview({ markdown, notePath, resolveAsset, onOpenWikili
   )
 }
 
-function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWikilink, onOpenNoteLink, readOnly = false }: {
+function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWikilink, onOpenNoteLink, readOnly = false, vim = false }: {
   markdown: string
   notePath: string
   resolveAsset: (source: string) => string
@@ -112,6 +115,7 @@ function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWik
   onOpenWikilink: (target: string) => void
   onOpenNoteLink: (href: string) => void
   readOnly?: boolean
+  vim?: boolean
 }): ReactNode {
   const t = useT()
   const host = useRef<HTMLDivElement>(null)
@@ -120,6 +124,7 @@ function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWik
   const bodyRef = useRef(richify(splitFrontmatter(markdown).body, resolveAsset))
   const changeRef = useRef(onChange)
   changeRef.current = onChange
+  const [vimMode, setVimMode] = useState('normal')
 
   const { get, loading } = useEditor((root) => {
     const initial = splitFrontmatter(markdownRef.current)
@@ -137,14 +142,23 @@ function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWik
             const header = splitFrontmatter(markdownRef.current).header
             changeRef.current(`${header}${plainify(next, notePath)}`)
           })
+          if (vim) {
+            ctx.get(listenerCtx).stateUpdated((_ctx, state) => {
+              const next = getVimStateFromEditorState(state)
+              if (next !== null) setVimMode(current => current === next.mode ? current : next.mode)
+            })
+          }
         }
       })
       .use(commonmark)
       .use(gfm)
     if (readOnly) editor.use(mermaidPreviewPlugin)
-    else editor.use(history).use(clipboard).use(cursor).use(listener)
+    else {
+      editor.use(history).use(clipboard).use(cursor).use(listener)
+      if (vim) editor.use(vimPlugin)
+    }
     return editor
-  }, [notePath, readOnly])
+  }, [notePath, readOnly, vim])
 
   useEffect(() => {
     if (loading) return
@@ -200,6 +214,7 @@ function MilkdownSurface({ markdown, notePath, resolveAsset, onChange, onOpenWik
       }}
     >
       {loading ? <div className="kb-milkdown-loading">{t('editor.richLoading')}</div> : null}
+      {vim && !readOnly ? <div className={`kb-vim-badge kb-vim-${vimMode}`} role="status">{vimMode.toUpperCase()}</div> : null}
       <Milkdown />
     </div>
   )
@@ -243,6 +258,17 @@ function themeVariables(element: HTMLElement): Record<string, string> {
     fontFamily: styles.fontFamily,
   }
 }
+
+const vimPlugin = $prose(ctx => createVimPlugin({
+  undo: () => {
+    const view = ctx.get(editorViewCtx)
+    return view === undefined ? false : historyUndo(view.state, transaction => view.dispatch(transaction))
+  },
+  redo: () => {
+    const view = ctx.get(editorViewCtx)
+    return view === undefined ? false : historyRedo(view.state, transaction => view.dispatch(transaction))
+  },
+}))
 
 let milkdownDiagramId = 0
 const mermaidPreviewPlugin = $prose(() => new Plugin({
@@ -357,6 +383,14 @@ export function EditorPane({ tab, mode, resolveAsset, onChange, onSave, onReload
   const [findQuery, setFindQuery] = useState('')
   const [findIndex, setFindIndex] = useState(0)
   const findInput = useRef<HTMLInputElement>(null)
+  const [vimEnabled, setVimEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('dsh-kb:vim')
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
   const [outlineOpen, setOutlineOpen] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('dsh-kb:outline') === '1'
@@ -655,7 +689,29 @@ export function EditorPane({ tab, mode, resolveAsset, onChange, onSave, onReload
       >
         <Icon name={sourceMode ? 'eye' : 'code'} />
       </button>
-      <span className="kb-tool-divider" aria-hidden="true" />
+      {sourceMode ? null : (
+        <>
+          <button
+            type="button"
+            className="kb-tool kb-vim-toggle"
+            aria-pressed={vimEnabled}
+            title={t('editor.vim')}
+            aria-label={t('editor.vim')}
+            onClick={() => {
+              const next = !vimEnabled
+              setVimEnabled(next)
+              try {
+                window.localStorage.setItem('dsh-kb:vim', next ? '1' : '0')
+              } catch {
+                // Storage can be unavailable; the mode still toggles.
+              }
+            }}
+          >
+            <span aria-hidden="true">V</span>
+          </button>
+          <span className="kb-tool-divider" aria-hidden="true" />
+        </>
+      )}
       {sourceMode ? TOOLS.map(tool => (
         <button
           key={tool.id}
@@ -745,7 +801,7 @@ export function EditorPane({ tab, mode, resolveAsset, onChange, onSave, onReload
                 />
               </div>
             ) : (
-              <MilkdownNote key={tab.path} markdown={tab.content} notePath={tab.path} resolveAsset={resolveAsset} onChange={onChange} onOpenWikilink={onOpenWikilink} onOpenNoteLink={onOpenNoteLink} />
+              <MilkdownNote key={tab.path} markdown={tab.content} notePath={tab.path} resolveAsset={resolveAsset} onChange={onChange} onOpenWikilink={onOpenWikilink} onOpenNoteLink={onOpenNoteLink} vim={vimEnabled} />
             )}
           </div>
         )}

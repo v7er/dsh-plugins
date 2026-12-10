@@ -125,6 +125,25 @@ interface EditorTab {
   url: string
 }
 
+/** One git-bug issue as `/dsh-enhance/issues` lists it. */
+interface IssueRow {
+  id: string
+  short: string
+  title: string
+  status: 'open' | 'closed'
+  author: string
+  created: string
+  labels: string[]
+}
+
+/** One issue with its comments, as the menu's detail view shows it. */
+interface IssueDetail extends IssueRow {
+  comments: Array<{ author: string; message: string }>
+}
+
+/** Which panel the issue popover shows. */
+type IssueView = 'list' | 'new' | 'detail'
+
 /** Stand-in for a missing standard hook, keeping hook order stable. */
 function useAbsent(selector: (value: unknown) => unknown): unknown {
   return selector(undefined)
@@ -151,6 +170,27 @@ async function fetchGit(params: Record<string, string>): Promise<any> {
 async function postGit(params: Record<string, string>, body: object): Promise<any> {
   const query = new URLSearchParams(params).toString()
   const response = await fetch('/dsh-enhance/git?' + query, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
+  return data
+}
+
+/** The pane's issue menu talks to its own same-origin route. */
+async function fetchIssues(params: Record<string, string>): Promise<any> {
+  const query = new URLSearchParams(params).toString()
+  const response = await fetch('/dsh-enhance/issues?' + query, { cache: 'no-store' })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
+  return data
+}
+
+/** Creating, commenting, and closing issues post to the same route. */
+async function postIssues(body: object): Promise<any> {
+  const response = await fetch('/dsh-enhance/issues', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -302,6 +342,13 @@ function EditorIcon({ size = 13 }: { size?: number }) {
     width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
     strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
   }, h('path', { d: 'm9 6-6 6 6 6' }), h('path', { d: 'm15 6 6 6-6 6' }))
+}
+
+function IssueIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  }, h('circle', { cx: 12, cy: 12, r: 8 }), h('path', { d: 'M12 8v5' }), h('path', { d: 'M12 16.5v.5' }))
 }
 
 function statusLabel(status: string, t: Translate): string {
@@ -1418,6 +1465,17 @@ export function GitSplit({
   const [editorBusy, setEditorBusy] = React.useState<string | null>(null)
   const [editorError, setEditorError] = React.useState<string | null>(null)
   const editorMenuRef = React.useRef<HTMLDivElement | null>(null)
+  const [issuesMenu, setIssuesMenu] = React.useState(false)
+  const [issues, setIssues] = React.useState<IssueRow[] | null>(null)
+  const [issuesUser, setIssuesUser] = React.useState('')
+  const [issuesError, setIssuesError] = React.useState<string | null>(null)
+  const [issueView, setIssueView] = React.useState<IssueView>('list')
+  const [issueDetail, setIssueDetail] = React.useState<IssueDetail | null>(null)
+  const [issueTitle, setIssueTitle] = React.useState('')
+  const [issueBody, setIssueBody] = React.useState('')
+  const [issueComment, setIssueComment] = React.useState('')
+  const [issueBusy, setIssueBusy] = React.useState<string | null>(null)
+  const issuesMenuRef = React.useRef<HTMLDivElement | null>(null)
   const onEditorKeysRef = React.useRef(onEditorKeys)
   onEditorKeysRef.current = onEditorKeys
   const editorKeysRef = React.useRef(false)
@@ -1500,6 +1558,50 @@ export function GitSplit({
     }
   }, [editorMenu])
 
+  // Issues load on demand; opening the menu also lets the Host mint the one
+  // git-bug identity when the repository has none yet.
+  React.useEffect(() => {
+    if (!issuesMenu || repoCwd === undefined) return () => {}
+    let live = true
+    setIssues(null)
+    setIssuesError(null)
+    setIssueView('list')
+    setIssueDetail(null)
+    void fetchIssues({ cwd: repoCwd }).then((data) => {
+      if (!live) return
+      if (data?.available === false) {
+        setIssues([])
+        setIssuesError(t('issue.unavailable'))
+        return
+      }
+      setIssues(Array.isArray(data?.issues) ? data.issues : [])
+      setIssuesUser(typeof data?.user === 'string' ? data.user : '')
+    }, (error) => {
+      if (!live) return
+      setIssues([])
+      setIssuesError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { live = false }
+  }, [issuesMenu, repoCwd])
+
+  React.useEffect(() => {
+    if (!issuesMenu) return () => {}
+    const close = (event: PointerEvent): void => {
+      if (issuesMenuRef.current !== null && !issuesMenuRef.current.contains(event.target as Node)) {
+        setIssuesMenu(false)
+      }
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setIssuesMenu(false)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [issuesMenu])
+
   const openEditor = (editor: EditorChoice): void => {
     if (editor.available !== true || editorBusy !== null) return
     setEditorBusy(editor.id)
@@ -1526,6 +1628,71 @@ export function GitSplit({
       })
       .catch((failure) => setEditorError(failure instanceof Error ? failure.message : String(failure)))
       .finally(() => setEditorBusy(null))
+  }
+
+  const failIssues = (error: unknown): void => {
+    setIssuesError(error instanceof Error ? error.message : String(error))
+  }
+
+  const openIssueDetail = (issue: IssueRow): void => {
+    if (repoCwd === undefined || issueBusy !== null) return
+    setIssueBusy('show')
+    setIssuesError(null)
+    void fetchIssues({ op: 'show', id: issue.id, cwd: repoCwd })
+      .then((data) => {
+        if (data?.issue === undefined) return
+        setIssueDetail(data.issue as IssueDetail)
+        setIssueView('detail')
+      }, failIssues)
+      .finally(() => setIssueBusy(null))
+  }
+
+  const createIssue = (): void => {
+    if (repoCwd === undefined || issueBusy !== null) return
+    const title = issueTitle.trim()
+    if (title === '') {
+      setIssuesError(t('issue.required'))
+      return
+    }
+    setIssueBusy('new')
+    setIssuesError(null)
+    void postIssues({ op: 'new', cwd: repoCwd, title, message: issueBody.trim() })
+      .then((data) => {
+        if (Array.isArray(data?.issues)) setIssues(data.issues)
+        setIssueView('list')
+        setIssueTitle('')
+        setIssueBody('')
+      }, failIssues)
+      .finally(() => setIssueBusy(null))
+  }
+
+  const addIssueComment = (): void => {
+    if (repoCwd === undefined || issueDetail === null || issueBusy !== null) return
+    const message = issueComment.trim()
+    if (message === '') return
+    setIssueBusy('comment')
+    setIssuesError(null)
+    void postIssues({ op: 'comment', cwd: repoCwd, id: issueDetail.id, message })
+      .then((data) => {
+        if (data?.issue !== undefined) setIssueDetail(data.issue as IssueDetail)
+        setIssueComment('')
+      }, failIssues)
+      .finally(() => setIssueBusy(null))
+  }
+
+  const setIssueStatus = (status: 'open' | 'closed'): void => {
+    if (repoCwd === undefined || issueDetail === null || issueBusy !== null) return
+    setIssueBusy('status')
+    setIssuesError(null)
+    void postIssues({ op: 'status', cwd: repoCwd, id: issueDetail.id, status })
+      .then((data) => {
+        if (data?.issue !== undefined) setIssueDetail(data.issue as IssueDetail)
+        // Keep the list behind the detail in step with the new status.
+        void fetchIssues({ cwd: repoCwd }).then((list) => {
+          if (Array.isArray(list?.issues)) setIssues(list.issues)
+        }, () => {})
+      }, failIssues)
+      .finally(() => setIssueBusy(null))
   }
 
   const closeEditorTab = (editorId: string): void => {

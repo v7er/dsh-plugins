@@ -1,0 +1,47 @@
+{
+  "name": "@local/dsh-tldraw",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A tldraw canvas in the left sidebar for the whole machine and in the right sidebar for the current workspace.",
+  "exports": {
+    ".": "./index.ts",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "tldraw": "5.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

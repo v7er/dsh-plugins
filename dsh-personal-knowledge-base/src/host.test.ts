@@ -17,15 +17,23 @@ test('rejects traversal, hidden paths, and empty paths', () => {
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { listTags, getBacklinks, listBrokenLinks, listOrphans, listTree, moveToTrash, listTrash, restoreTrash, uploadImage, renameEntry } from '../index.ts'
+import { listTags, getBacklinks, listBrokenLinks, listOrphans, listTree, moveToTrash, listTrash, restoreTrash, uploadImage, renameEntry, normalizeDirIcons } from '../index.ts'
 
-function tempVault(): { root: string; settings: { vault: string; dailyDir: string; dailyTemplate: string; recentVaults: string[] } } {
+test('keeps only well-formed directory icon entries', () => {
+  assert.deepEqual(
+    normalizeDirIcons({ '/vault/Projects': 'folder-open', '/vault/Bad': 7, relative: 'folder', '/vault/Long': 'x'.repeat(41) }),
+    { '/vault/Projects': 'folder-open' },
+  )
+  assert.deepEqual(normalizeDirIcons(null), {})
+})
+
+function tempVault(): { root: string; settings: { vault: string; dailyDir: string; dailyTemplate: string; recentVaults: string[]; dirIcons: Record<string, string> } } {
   const root = mkdtempSync(join(tmpdir(), 'dsh-kb-'))
   mkdirSync(join(root, 'Projects'), { recursive: true })
   writeFileSync(join(root, 'Home.md'), '---\ntags: [project, ideas]\n---\n\n# Home\n\n#daily See [[Projects/Alpha]] and [Alpha](Projects/Alpha.md).\n')
   writeFileSync(join(root, 'Single.md'), '---\ntags: journal\n---\n\n# Single\n')
   writeFileSync(join(root, 'Projects', 'Alpha.md'), '# Alpha\n\nBack to [[Home]].\n\n[[Missing]]\n')
-  return { root, settings: { vault: root, dailyDir: 'Daily', dailyTemplate: '# {date}\n', recentVaults: [] } }
+  return { root, settings: { vault: root, dailyDir: 'Daily', dailyTemplate: '# {date}\n', recentVaults: [], dirIcons: {} } }
 }
 
 test('extracts frontmatter and inline tags from the vault', () => {

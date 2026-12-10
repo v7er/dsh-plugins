@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dailyContentFor, dailyPathFor } from './features.ts'
 
-const settings = { dailyDir: 'Journal', dailyTemplate: '# {date}\n\n{title}\n' }
+const settings = { dailyDir: 'Journal', dailyTemplate: '# {date}\n\n{title}\n', dirIcons: {} }
 
 test('daily notes use a vault-relative date path', () => {
   assert.equal(dailyPathFor(settings, '2026-12-10'), 'Journal/2026-12-10.md')

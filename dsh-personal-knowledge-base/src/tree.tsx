@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { Icon } from './icons.tsx'
+import { ICON_NAMES, Icon, isIconName, type IconName } from './icons.tsx'
 import { useT } from './i18n.tsx'
+import { Modal } from './dialogs.tsx'
 import type { TreeNode } from './api.ts'
 
 interface TreeProps {
   nodes: TreeNode[]
   activePath: string
   collapsed: ReadonlySet<string>
+  dirIcons: Record<string, string>
   onToggle: (path: string) => void
   onOpen: (path: string) => void
   onRename: (path: string, isDir: boolean) => void
   onDelete: (path: string, isDir: boolean) => void
   onMove: (from: string, toDir: string, isDir: boolean) => void
+  onSetIcon: (path: string, icon: IconName | null) => void
 }
 
 interface MenuState {
@@ -21,11 +24,12 @@ interface MenuState {
   left: number
 }
 
-function TreeMenu({ menu, onClose, onRename, onDelete }: {
+function TreeMenu({ menu, onClose, onRename, onDelete, onChangeIcon }: {
   menu: MenuState
   onClose: () => void
   onRename: () => void
   onDelete: () => void
+  onChangeIcon: () => void
 }): ReactNode {
   const t = useT()
   const menuRef = useRef<HTMLDivElement>(null)
@@ -88,6 +92,19 @@ function TreeMenu({ menu, onClose, onRename, onDelete }: {
         <Icon name="pencil" />
         <span>{t('tree.rename')}</span>
       </button>
+      {menu.isDir
+        ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="kb-menu-item"
+            onClick={() => { onClose(); onChangeIcon() }}
+          >
+            <Icon name="folder-open" />
+            <span>{t('tree.changeIcon')}</span>
+          </button>
+        )
+        : null}
       <button
         type="button"
         role="menuitem"
@@ -101,22 +118,23 @@ function TreeMenu({ menu, onClose, onRename, onDelete }: {
   )
 }
 
-function RowContent({ node, open }: { node: TreeNode; open: boolean }): ReactNode {
+function RowContent({ node, open, icon }: { node: TreeNode; open: boolean; icon: IconName | undefined }): ReactNode {
   return (
     <>
       {node.type === 'dir'
-        ? <Icon name={open ? 'folder-open' : 'folder'} />
+        ? <Icon name={icon ?? (open ? 'folder-open' : 'folder')} />
         : <Icon name="file-text" />}
       <span className="kb-tree-name">{node.type === 'file' ? node.name.replace(/\.(md|markdown)$/i, '') : node.name}</span>
     </>
   )
 }
 
-function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu, onMove }: {
+function TreeRow({ node, depth, activePath, collapsed, dirIcons, onToggle, onOpen, onMenu, onMove }: {
   node: TreeNode
   depth: number
   activePath: string
   collapsed: ReadonlySet<string>
+  dirIcons: Record<string, string>
   onToggle: (path: string) => void
   onOpen: (path: string) => void
   onMenu: (menu: MenuState) => void
@@ -128,6 +146,8 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
   const isDir = node.type === 'dir'
   const open = isDir && !collapsed.has(node.path)
   const active = !isDir && node.path === activePath
+  const custom = dirIcons[node.path]
+  const icon = custom !== undefined && isIconName(custom) ? custom : undefined
 
   const openMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     event.stopPropagation()
@@ -135,7 +155,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
     onMenu({
       path: node.path,
       isDir,
-      top: Math.min(window.innerHeight - 92, rect.bottom + 4),
+      top: Math.min(window.innerHeight - 132, rect.bottom + 4),
       left: Math.max(8, Math.min(window.innerWidth - 168, rect.right - 156)),
     })
   }
@@ -144,7 +164,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
     <div className="kb-tree-branch">
       <div
         ref={row}
-        className={active ? 'kb-tree-row kb-tree-row-active' : 'kb-tree-row'}
+        className={['kb-tree-row', active ? 'kb-tree-row-active' : '', isDir ? 'kb-tree-row-dir' : ''].filter(Boolean).join(' ')}
         draggable
         onDragStart={event => {
           event.dataTransfer.setData('application/x-dsh-kb-path', node.path)
@@ -183,7 +203,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
           title={node.path}
         >
           {isDir ? <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} /> : <span className="kb-tree-chevron-space" />}
-          <RowContent node={node} open={open} />
+          <RowContent node={node} open={open} icon={icon} />
         </button>
         <button
           type="button"
@@ -205,6 +225,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
                 depth={depth + 1}
                 activePath={activePath}
                 collapsed={collapsed}
+                dirIcons={dirIcons}
                 onToggle={onToggle}
                 onOpen={onOpen}
                 onMenu={onMenu}
@@ -218,9 +239,10 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu,
   )
 }
 
-export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRename, onDelete, onMove }: TreeProps): ReactNode {
+export function VaultTree({ nodes, activePath, collapsed, dirIcons, onToggle, onOpen, onRename, onDelete, onMove, onSetIcon }: TreeProps): ReactNode {
   const t = useT()
   const [menu, setMenu] = useState<MenuState | null>(null)
+  const [iconTarget, setIconTarget] = useState<{ path: string; name: string } | null>(null)
 
   if (nodes.length === 0) {
     return (
@@ -232,44 +254,78 @@ export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRe
   }
 
   return (
-    <nav
-      className="kb-tree"
-      aria-label={t('tree.label')}
-      onDragOver={event => {
-        if (event.dataTransfer.types.includes('application/x-dsh-kb-path')) {
+    <>
+      <nav
+        className="kb-tree"
+        aria-label={t('tree.label')}
+        onDragOver={event => {
+          if (event.dataTransfer.types.includes('application/x-dsh-kb-path')) {
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+          }
+        }}
+        onDrop={event => {
+          if (event.target !== event.currentTarget) return
+          const source = event.dataTransfer.getData('application/x-dsh-kb-path')
+          if (source === '') return
           event.preventDefault()
-          event.dataTransfer.dropEffect = 'move'
-        }
-      }}
-      onDrop={event => {
-        if (event.target !== event.currentTarget) return
-        const source = event.dataTransfer.getData('application/x-dsh-kb-path')
-        if (source === '') return
-        event.preventDefault()
-        onMove(source, '', event.dataTransfer.getData('application/x-dsh-kb-dir') === '1')
-      }}
-    >
-      {nodes.map(node => (
-        <TreeRow
-          key={node.path}
-          node={node}
-          depth={0}
-          activePath={activePath}
-          collapsed={collapsed}
-          onToggle={onToggle}
-          onOpen={onOpen}
-          onMenu={setMenu}
-          onMove={onMove}
-        />
-      ))}
-      {menu === null ? null : (
-        <TreeMenu
-          menu={menu}
-          onClose={() => setMenu(null)}
-          onRename={() => onRename(menu.path, menu.isDir)}
-          onDelete={() => onDelete(menu.path, menu.isDir)}
-        />
+          onMove(source, '', event.dataTransfer.getData('application/x-dsh-kb-dir') === '1')
+        }}
+      >
+        {nodes.map(node => (
+          <TreeRow
+            key={node.path}
+            node={node}
+            depth={0}
+            activePath={activePath}
+            collapsed={collapsed}
+            dirIcons={dirIcons}
+            onToggle={onToggle}
+            onOpen={onOpen}
+            onMenu={setMenu}
+            onMove={onMove}
+          />
+        ))}
+        {menu === null ? null : (
+          <TreeMenu
+            menu={menu}
+            onClose={() => setMenu(null)}
+            onRename={() => onRename(menu.path, menu.isDir)}
+            onDelete={() => onDelete(menu.path, menu.isDir)}
+            onChangeIcon={() => setIconTarget({ path: menu.path, name: menu.path.split('/').pop() ?? menu.path })}
+          />
+        )}
+      </nav>
+      {iconTarget === null ? null : (
+        <Modal
+          title={t('tree.changeIcon')}
+          description={t('tree.iconDescription', { name: iconTarget.name })}
+          onClose={() => setIconTarget(null)}
+        >
+          <div className="kb-icon-picker" role="group" aria-label={t('tree.changeIcon')}>
+            <button
+              type="button"
+              className="kb-icon-choice kb-icon-choice-wide"
+              onClick={() => { onSetIcon(iconTarget.path, null); setIconTarget(null) }}
+            >
+              <Icon name="folder" />
+              <span>{t('tree.iconNone')}</span>
+            </button>
+            {ICON_NAMES.map(name => (
+              <button
+                key={name}
+                type="button"
+                className="kb-icon-choice"
+                aria-label={name}
+                title={name}
+                onClick={() => { onSetIcon(iconTarget.path, name); setIconTarget(null) }}
+              >
+                <Icon name={name} />
+              </button>
+            ))}
+          </div>
+        </Modal>
       )}
-    </nav>
+    </>
   )
 }

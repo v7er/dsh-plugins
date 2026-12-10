@@ -1,6 +1,6 @@
 # dsh-enhance
 
-Six additions to the Web/Desktop client:
+Seven additions to the Web/Desktop client:
 
 1. **Global bar** — a bottom bar with persistent multi-shell terminals and a two-pane split. It stays mounted across sessions.
 2. **Status bar** — a Neovim-style session line above the global bar, with configurable segments.
@@ -8,6 +8,8 @@ Six additions to the Web/Desktop client:
 4. **Virtual groups** — group workspaces under named folders from `groups.json`.
 5. **Editor tabs** — tabs beside the Git split's Code tab that run Neovim through `ttyd`, or embed a web/native editor.
 6. **Git split** — when the Session folder is inside a Git repository, the conversation splits into a horizontal commit timeline with branch lanes, staged and working files, and diff on the left and the chat on the right. Files can be staged and unstaged, a commit message can be committed and pushed, a branch tip can be merged or its hash copied from the pane, and the header can fetch from the remote.
+
+7. **Command palette** — `Cmd+K` opens a searchable list of recent sessions, workspaces, global panels, and actions: new chat, new terminal, both sidebars, the composer, and Voicing AI. It uses `cmdk` for filtering and listbox keys.
 
 ## Feature toggles
 
@@ -45,6 +47,13 @@ Reload the page after changing a switch.
 ## Right sidebar guide
 
 The right sidebar's Start guide shows **Files** only. The built-in browser and terminal tiles and the pin/More tools menu are hidden by a scoped stylesheet in `src/client.ts`; the underlying tabs, and the shortcuts that open them, still exist.
+
+## Command palette
+
+- `Cmd+K` (Desktop) opens it; arrows move, Enter runs, Escape closes.
+- The command is `dsh-enhance.palette` in **Settings → Shortcuts**, so it can be rebound. Its shipped default is `Cmd+Shift+P`; on this profile the device keybindings file assigns `Cmd+K` to the palette and moves the host's *Search sessions* to `Cmd+Shift+K`.
+- Results cover three groups: actions, registered global panels (read from `sidebar.panellist`), and recent sessions and workspaces.
+- The peek is an overlay, not a panel: nothing about the conversation, selection, or layout changes when it closes without a selection.
 
 ## Status bar
 

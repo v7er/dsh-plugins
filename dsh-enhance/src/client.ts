@@ -1,4 +1,5 @@
 import React from 'react'
+import { Command } from 'cmdk'
 import { FlowView } from './flow-view'
 import { GitSplit } from './git-view'
 
@@ -11,6 +12,10 @@ const GIT_REPO_RETRIES = 5
 let sidebarRight: any = null
 let shortcutsService: any = null
 let layoutService: any = null
+let sessionsService: any = null
+let workspacesService: any = null
+let uiWorkspaceService: any = null
+let paletteContext: any = null
 
     const en = {
       'meta.title': 'Terminal and workspace',
@@ -144,6 +149,7 @@ let layoutService: any = null
       'browser.empty': 'No workspaces',
       'browser.newGroup': 'New group',
       'browser.groupName': 'Group name',
+      'browser.renameGroup': 'Rename group',
       'browser.addFolder': 'Add folder…',
       'browser.deleteGroup': 'Delete group',
       'browser.deleteGroupConfirm': 'Delete group "{title}"? Its workspaces stay in the sidebar.',
@@ -231,6 +237,26 @@ let layoutService: any = null
       'command.configDetail': 'Show the plugin configuration',
       'command.noSession': 'This session is not ready yet.',
       'command.noCommand': 'The host does not offer /enhance.',
+      'palette.title': 'Command palette',
+      'palette.placeholder': 'Search sessions, workspaces, and commands…',
+      'palette.close': 'Close command palette',
+      'palette.empty': 'No matching command',
+      'palette.groupActions': 'Actions',
+      'palette.groupPanels': 'Panels',
+      'palette.groupSessions': 'Sessions',
+      'palette.groupWorkspaces': 'Workspaces',
+      'palette.newChat': 'New chat',
+      'palette.newChatDetail': 'Start a blank conversation',
+      'palette.newTerminal': 'New terminal',
+      'palette.newTerminalDetail': 'Open a shell tab in the global bar',
+      'palette.toggleSidebar': 'Toggle workspace sidebar',
+      'palette.toggleSidebarDetail': 'Show or hide the left sidebar',
+      'palette.toggleRightbar': 'Toggle right sidebar',
+      'palette.toggleRightbarDetail': 'Show or hide the right sidebar',
+      'palette.focusAsk': 'Focus the composer',
+      'palette.focusAskDetail': 'Return the keyboard to the message box',
+      'palette.focusVoicing': 'Focus Voicing AI',
+      'palette.focusVoicingDetail': 'Jump to the voice window input',
     }
 
     const zh = {
@@ -365,6 +391,7 @@ let layoutService: any = null
       'browser.empty': '没有工作区',
       'browser.newGroup': '新建分组',
       'browser.groupName': '分组名称',
+      'browser.renameGroup': '重命名分组',
       'browser.addFolder': '添加文件夹…',
       'browser.deleteGroup': '删除分组',
       'browser.deleteGroupConfirm': '删除分组“{title}”？其中的工作区会保留在侧边栏。',
@@ -452,6 +479,26 @@ let layoutService: any = null
       'command.configDetail': '显示插件配置',
       'command.noSession': '该会话尚未就绪。',
       'command.noCommand': '主机未提供 /enhance。',
+      'palette.title': '命令面板',
+      'palette.placeholder': '搜索会话、工作区或命令…',
+      'palette.close': '关闭命令面板',
+      'palette.empty': '没有匹配的命令',
+      'palette.groupActions': '操作',
+      'palette.groupPanels': '面板',
+      'palette.groupSessions': '会话',
+      'palette.groupWorkspaces': '工作区',
+      'palette.newChat': '新建对话',
+      'palette.newChatDetail': '开始一个空白会话',
+      'palette.newTerminal': '新建终端',
+      'palette.newTerminalDetail': '在全局栏中打开一个 shell 标签',
+      'palette.toggleSidebar': '显示或收起左侧栏',
+      'palette.toggleSidebarDetail': '切换工作区侧边栏',
+      'palette.toggleRightbar': '显示或收起右侧栏',
+      'palette.toggleRightbarDetail': '切换右侧边栏',
+      'palette.focusAsk': '聚焦输入框',
+      'palette.focusAskDetail': '将键盘焦点移回消息输入框',
+      'palette.focusVoicing': '聚焦语音助手',
+      'palette.focusVoicingDetail': '跳到语音窗口的输入框',
     }
 
     const iconButtonStyle = {
@@ -1744,6 +1791,16 @@ let layoutService: any = null
         }).catch(() => {})
       }
 
+      const renameGroup = (groupId, title) => {
+        const next = groups.map((group) => group.id === groupId ? { ...group, title } : group)
+        setGroups(next)
+        void fetch('/dsh-enhance/groups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ groups: next }),
+        }).catch(() => {})
+      }
+
       const addFolderToGroup = (groupId) => {
         void pickDirectory().then((path) => {
           if (path === null) return
@@ -1985,7 +2042,10 @@ let layoutService: any = null
       const rows = []
       for (const group of activeGroups) {
         const members = (group.workspaces ?? []).map((path) => byPath.get(path)).filter((workspace) => workspace !== undefined)
-        const groupOverlayOpen = members.some((workspace) => menuFor === workspace.workspaceId || iconFor === workspace.workspaceId)
+        const groupMenuKey = 'group:' + group.id
+        const groupMenuOpen = menuFor === groupMenuKey
+        const groupOverlayOpen = groupMenuOpen
+          || members.some((workspace) => menuFor === workspace.workspaceId || iconFor === workspace.workspaceId)
         rows.push(h('div', {
           key: 'group:' + group.id,
           className: 'dsh-enhance-group',
@@ -2031,11 +2091,57 @@ let layoutService: any = null
             h('button', {
               type: 'button',
               style: actionStyle,
+              title: t('browser.more'),
+              'aria-label': t('browser.more'),
+              'aria-expanded': groupMenuOpen,
+              onClick: () => {
+                setMenuFor(groupMenuOpen ? null : groupMenuKey)
+                setIconFor(null)
+              },
+            }, '⋯'),
+            groupMenuOpen
+              ? h('div', { style: moreMenuStyle, role: 'menu' },
+                  h('button', {
+                    type: 'button',
+                    role: 'menuitem',
+                    style: menuItemStyle,
+                    onClick: () => {
+                      setMenuFor(null)
+                      setRenaming(groupMenuKey)
+                      setRenameDraft(group.title)
+                    },
+                  }, t('browser.renameGroup')),
+                )
+              : null,
+            h('button', {
+              type: 'button',
+              style: actionStyle,
               title: t('browser.addFolder'),
               'aria-label': t('browser.addFolder'),
               onClick: () => addFolderToGroup(group.id),
             }, '+'),
           ),
+          renaming === groupMenuKey
+            ? h('input', {
+                style: searchStyle,
+                value: renameDraft,
+                autoFocus: true,
+                'aria-label': t('browser.groupName'),
+                onChange: (event) => setRenameDraft(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Escape') {
+                    setRenaming(null)
+                    return
+                  }
+                  if (event.key !== 'Enter') return
+                  const next = renameDraft.trim()
+                  if (next === '') return
+                  setRenaming(null)
+                  renameGroup(group.id, next)
+                },
+                onBlur: () => setRenaming(null),
+              })
+            : null,
           members.map((workspace) => renderWorkspace(workspace, true)),
         ))
       }
@@ -2323,10 +2429,326 @@ let layoutService: any = null
         }, '\u2190') : null)
     }
 
+    let paletteReturnFocus: any = null
+    let paletteRanAction = false
+
+    const togglePalette = () => {
+      const open = paletteStore.get()
+      if (!open) paletteReturnFocus = document.activeElement
+      paletteStore.set(!open)
+    }
+
+    const paletteStore = (() => {
+      let open = false
+      const listeners = new Set<() => void>()
+      const emit = () => { for (const listener of listeners) listener() }
+      return {
+        get: () => open,
+        subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+        set: (next) => { if (open === next) return; open = next; emit() },
+      }
+    })()
+
+    const paletteStyle = `
+      .dshEnhance-palette { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 16px 16px; background: var(--dsw-alias-bg-mask-1); }
+      .dshEnhance-palette-panel { display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(60vh, 520px); overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-3); box-shadow: var(--dsw-elevation-prominent); }
+      .dshEnhance-palette-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 16px; }
+      .dshEnhance-palette-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }
+      .dshEnhance-palette-panel [cmdk-input] { flex: 1; min-width: 0; padding: 8px 0; border: 0; outline: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 14px; line-height: 22px; }
+      .dshEnhance-palette-panel [cmdk-input]::placeholder { color: var(--dsw-alias-label-tertiary); }
+      .dshEnhance-palette-panel [cmdk-input]:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: -2px; border-radius: var(--dsw-radius-xs); }
+      .dshEnhance-palette-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--dsw-radius-xs); background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 16px; line-height: 16px; cursor: pointer; }
+      .dshEnhance-palette-close:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .dshEnhance-palette-close:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+      .dshEnhance-palette-panel [cmdk-list] { overflow: auto; padding: 6px 6px 8px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .dshEnhance-palette-panel [cmdk-group-heading] { padding: 6px 8px 2px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; font-weight: 500; }
+      .dshEnhance-palette-panel [cmdk-item] { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; cursor: pointer; }
+      .dshEnhance-palette-panel [cmdk-item][data-selected="true"] { background: var(--dsw-alias-interactive-bg-hover); box-shadow: inset 2px 0 0 var(--dsw-alias-state-success-primary); }
+      .dshEnhance-palette-panel [cmdk-empty] { padding: 16px 14px; color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 20px; }
+      .dshEnhance-palette-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dshEnhance-palette-detail { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+      .dshEnhance-palette-hint { flex: none; margin-left: auto; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+      @media (prefers-reduced-motion: no-preference) {
+        .dshEnhance-palette-panel { animation: dshEnhance-palette-in 180ms cubic-bezier(0.4, 0, 0.2, 1); }
+        @keyframes dshEnhance-palette-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+      }
+    `
+
+    const shortcutKeys = (id) => {
+      try {
+        const row = (shortcutsService?.catalog?.getSnapshot?.() ?? []).find((entry) => entry.id === id)
+        return Array.isArray(row?.keys) ? row.keys.join('') : ''
+      } catch {
+        return ''
+      }
+    }
+
+    const shortPath = (path) => {
+      if (typeof path !== 'string' || path === '') return ''
+      return path.split(/[\\/]/).filter((part) => part !== '').slice(-2).join('/')
+    }
+
+    const paletteCurrentSession = () => {
+      const state: any = sessionsService?.list?.getSnapshot?.()
+      return (Object.values(state?.byId ?? {}) as any[]).find((row) => (row?.retainedBy?.mainView ?? 0) > 0)
+    }
+
+    const paletteFocusComposer = () => {
+      const row = paletteCurrentSession()
+      if (row === undefined) return
+      // Two host routes: the scoped service, then the binding's own context.
+      try {
+        const scoped = sessionsService.scope(row.id)
+        scoped.conversation.input.for(scoped).focus()
+        return
+      } catch {
+        // Fall through to the binding route.
+      }
+      try {
+        const binding = sessionsService.binding(row.id)
+        binding?.ctx?.get?.('conversation')?.input?.for(binding.ctx)?.focus?.()
+      } catch {
+        // No composer on screen; nothing to focus.
+      }
+    }
+
+    // The voicing window has no public focus API; its stable class is the contract.
+    const paletteVoicingMounted = () => document.querySelector('.dshv-window') !== null
+
+    const paletteFocusVoicing = () => {
+      const input = document.querySelector('.dshv-window input, .dshv-window textarea')
+      if (input instanceof HTMLElement) input.focus()
+    }
+
+    const paletteOpenTerminal = () => {
+      void dockStore.refresh().then(() => {
+        const shell = dockStore.get().shells[0]?.path
+        if (shell === undefined) return
+        void dockStore.create(shell).then((created) => {
+          if (created !== undefined) addGlobalTab({ id: created.id, kind: 'terminal', title: created.title, url: created.url })
+        })
+      })
+    }
+
+    const palettePanels = (ctx) => {
+      try {
+        return (ctx.slots.entries?.('sidebar.panellist') ?? [])
+          .map((entry) => {
+            const options = entry?.options ?? {}
+            let label = options.label
+            if (typeof label === 'function') label = label()
+            if (typeof label === 'function') label = label()
+            const id = typeof options.id === 'string' ? options.id : ''
+            return { id, label: typeof label === 'string' && label !== '' ? label : id }
+          })
+          .filter((row) => row.id !== '')
+      } catch {
+        return []
+      }
+    }
+
+    const paletteItem = (key, label, detail, hint, value, onSelect) => h(Command.Item, {
+      key,
+      value,
+      onSelect,
+      className: 'dshEnhance-palette-row',
+    },
+      h('span', { className: 'dshEnhance-palette-label' }, label),
+      typeof detail === 'string' && detail !== '' ? h('span', { className: 'dshEnhance-palette-detail' }, detail) : null,
+      typeof hint === 'string' && hint !== '' ? h('kbd', { className: 'dshEnhance-palette-hint' }, hint) : null,
+    )
+
+    // Stable store bindings: a detached call must not depend on `this`.
+    const subscribeSessions = (listener) => sessionsService.list.subscribe(listener)
+    const getSessions = () => sessionsService.list.getSnapshot()
+    const subscribeWorkspaces = (listener) => workspacesService.list.subscribe(listener)
+    const getWorkspaces = () => workspacesService.list.getSnapshot()
+
+    function PaletteSurface({ t }) {
+      const sessionState = React.useSyncExternalStore(subscribeSessions, getSessions)
+      const workspaceState = React.useSyncExternalStore(subscribeWorkspaces, getWorkspaces)
+      const panelRef = React.useRef(null)
+      const panelRows = paletteContext === null ? [] : palettePanels(paletteContext)
+      const [voicingMounted, setVoicingMounted] = React.useState(false)
+
+      React.useEffect(() => {
+        const previous = paletteReturnFocus
+        setVoicingMounted(paletteVoicingMounted())
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          paletteStore.set(false)
+        }
+        const onFocusIn = (event) => {
+          const panel = panelRef.current
+          if (panel !== null && event.target instanceof Node && !panel.contains(event.target)) {
+            const input = panel.querySelector('input')
+            if (input instanceof HTMLElement) input.focus()
+          }
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('focusin', onFocusIn)
+        return () => {
+          window.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('focusin', onFocusIn)
+          // An action may move focus itself; only a plain dismissal restores the trigger.
+          if (!paletteRanAction && previous instanceof HTMLElement && previous.isConnected) previous.focus()
+          paletteRanAction = false
+          paletteReturnFocus = null
+        }
+      }, [])
+
+      const run = (action) => {
+        paletteRanAction = true
+        paletteStore.set(false)
+        try {
+          action()
+        } catch {
+          // A stale session or an absent service must not break the page.
+        }
+      }
+
+      const workspaceSnapshot: any = workspaceState
+      const archived = new Set(Array.isArray(workspaceSnapshot?.archivedSessionIds) ? workspaceSnapshot.archivedSessionIds : [])
+      const sessions = (Object.values((sessionState as any)?.byId ?? {}) as any[])
+        .filter((row) => row !== null && typeof row === 'object' && !archived.has(row.id))
+        .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
+      const workspaces = (Array.isArray(workspaceSnapshot?.items) ? workspaceSnapshot.items : [])
+        .slice()
+        .sort((a, b) => String(a.title ?? a.path ?? '').localeCompare(String(b.title ?? b.path ?? '')))
+
+      const actions = [
+        {
+          id: 'new-chat',
+          label: t('palette.newChat'),
+          detail: t('palette.newChatDetail'),
+          hint: shortcutKeys('session.new'),
+          run: () => { try { uiWorkspaceService.startSession() } catch { /* no workspace */ } },
+        },
+        {
+          id: 'new-terminal',
+          label: t('palette.newTerminal'),
+          detail: t('palette.newTerminalDetail'),
+          hint: shortcutKeys('dsh-enhance.newTab'),
+          run: paletteOpenTerminal,
+        },
+        {
+          id: 'toggle-sidebar',
+          label: t('palette.toggleSidebar'),
+          detail: t('palette.toggleSidebarDetail'),
+          hint: shortcutKeys('sidebar.left.toggle'),
+          run: () => { try { layoutService.toggleSidebar() } catch { /* no layout */ } },
+        },
+        {
+          id: 'toggle-rightbar',
+          label: t('palette.toggleRightbar'),
+          detail: t('palette.toggleRightbarDetail'),
+          hint: shortcutKeys('sidebar.right.toggle'),
+          run: () => { try { sidebarRight?.toggleExpanded() } catch { /* no surface yet */ } },
+        },
+        {
+          id: 'focus-ask',
+          label: t('palette.focusAsk'),
+          detail: t('palette.focusAskDetail'),
+          hint: '',
+          run: paletteFocusComposer,
+        },
+      ]
+      if (voicingMounted) {
+        actions.push({
+          id: 'focus-voicing',
+          label: t('palette.focusVoicing'),
+          detail: t('palette.focusVoicingDetail'),
+          hint: '',
+          run: paletteFocusVoicing,
+        })
+      }
+
+      const titleId = React.useId()
+
+      return h('div', {
+        className: 'dshEnhance-palette',
+        onMouseDown: (event) => { if (event.target === event.currentTarget) paletteStore.set(false) },
+      },
+        h('style', null, paletteStyle),
+        // shortcut: background stays tabbable behind aria-modal, upgrade when the host exposes a dialog primitive.
+        h('div', {
+          className: 'dshEnhance-palette-panel',
+          ref: panelRef,
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': titleId,
+        },
+          h('h2', { className: 'dshEnhance-palette-title', id: titleId }, t('palette.title')),
+          h(Command, { label: t('palette.title'), loop: true },
+            h('div', { className: 'dshEnhance-palette-head' },
+              h(Command.Input, { autoFocus: true, placeholder: t('palette.placeholder') }),
+              h('button', {
+                type: 'button',
+                className: 'dshEnhance-palette-close',
+                'aria-label': t('palette.close'),
+                title: t('palette.close'),
+                onClick: () => paletteStore.set(false),
+              }, '\u00d7'),
+            ),
+            h(Command.List, { label: t('palette.title') },
+              h(Command.Empty, null, t('palette.empty')),
+              h(Command.Group, { heading: t('palette.groupActions') },
+                actions.map((action) => paletteItem(
+                  action.id,
+                  action.label,
+                  action.detail,
+                  action.hint,
+                  action.label + ' ' + action.detail + ' ' + action.id,
+                  () => run(action.run),
+                ))),
+              panelRows.length === 0 ? null : h(Command.Group, { heading: t('palette.groupPanels') },
+                panelRows.map((row) => paletteItem(
+                  'panel:' + row.id,
+                  row.label,
+                  '',
+                  '',
+                  row.label + ' ' + row.id,
+                  () => run(() => { try { layoutService.selectPanel(row.id) } catch { /* not registered */ } }),
+                ))),
+              sessions.length === 0 ? null : h(Command.Group, { heading: t('palette.groupSessions') },
+                sessions.map((row) => paletteItem(
+                  'session:' + row.id,
+                  String(row.displayTitle ?? row.title ?? row.id),
+                  shortPath(row.cwd),
+                  '',
+                  String(row.displayTitle ?? row.title ?? row.id) + ' ' + String(row.cwd ?? '') + ' ' + row.id,
+                  () => run(() => uiWorkspaceService.openSession(row.id)),
+                ))),
+              workspaces.length === 0 ? null : h(Command.Group, { heading: t('palette.groupWorkspaces') },
+                workspaces.map((row) => paletteItem(
+                  'workspace:' + row.workspaceId,
+                  String(row.title ?? row.path ?? row.workspaceId),
+                  shortPath(row.path),
+                  '',
+                  String(row.title ?? '') + ' ' + String(row.path ?? '') + ' ' + row.workspaceId,
+                  () => run(() => { void Promise.resolve(uiWorkspaceService.openWorkspace(row.workspaceId)).catch(() => {}) }),
+                ))),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function CommandPalette(props) {
+      const open = React.useSyncExternalStore(paletteStore.subscribe, paletteStore.get)
+      return open ? h(PaletteSurface, props) : null
+    }
+
     function apply(ctx) {
       sidebarRight = ctx.sidebarRight
       layoutService = ctx.layout
       shortcutsService = ctx.shortcuts
+      sessionsService = ctx.sessions
+      workspacesService = ctx.workspaces
+      uiWorkspaceService = ctx.uiWorkspace
+      paletteContext = ctx
       ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-enhance: dictionaries')
       const t = ctx.locale.bind(NS)
 
@@ -2354,6 +2776,31 @@ let layoutService: any = null
         }, DecoratorStyle)),
         'dsh-enhance: decorators',
       )
+      ctx.effect(
+        () => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'dsh-enhance.palette',
+          locale: NS,
+        }, CommandPalette)),
+        'dsh-enhance: command palette',
+      )
+      ctx.effect(() => ctx.shortcuts.register({
+        id: 'dsh-enhance.palette',
+        label: () => t('palette.title'),
+        aliases: ['command palette', 'cmd k'],
+        // The host's Search sessions owns Mod+K; this profile rebinds both
+        // through the device keybindings file.
+        defaults: {
+          'desktop:macos': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+          'desktop:windows': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+          'desktop:linux': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+          'web:macos': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+          'web:windows': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+        },
+        regions: ['page', 'editable', 'terminal'],
+        modals: [],
+        resolve: () => ({ status: 'handled', run: togglePalette }),
+      }), 'dsh-enhance: command palette shortcut')
       ctx.effect(
         () => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

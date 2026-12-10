@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "tldraw canvas",
+    "description": "One global tldraw canvas beside the panels, and one canvas per workspace in the right sidebar.",
+    "detail": "docs/DETAIL.md"
+  }
+}

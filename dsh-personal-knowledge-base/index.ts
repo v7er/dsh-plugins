@@ -54,6 +54,7 @@ export interface Settings {
   dailyDir: string
   dailyTemplate: string
   recentVaults: string[]
+  dirIcons: Record<string, string>
 }
 
 const DEFAULT_TEMPLATE = '# {date}\n\n## Notes\n\n'
@@ -63,6 +64,7 @@ const DEFAULTS: Settings = {
   dailyDir: 'Daily',
   dailyTemplate: DEFAULT_TEMPLATE,
   recentVaults: [],
+  dirIcons: {},
 }
 
 interface WebServerRoute {
@@ -166,7 +168,20 @@ function normalizeSettings(input: unknown): Settings {
   const recentVaults = Array.isArray(value.recentVaults)
     ? value.recentVaults.filter((entry): entry is string => typeof entry === 'string' && entry !== '').slice(0, 8)
     : []
-  return { vault, dailyDir, dailyTemplate, recentVaults }
+  return { vault, dailyDir, dailyTemplate, recentVaults, dirIcons: normalizeDirIcons(value.dirIcons) }
+}
+
+/** Directory icons arrive from the client, so cap the map and drop foreign shapes. */
+export function normalizeDirIcons(input: unknown): Record<string, string> {
+  const value = typeof input === 'object' && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : {}
+  const icons: Record<string, string> = {}
+  for (const [path, icon] of Object.entries(value)) {
+    if (Object.keys(icons).length >= 1000) break
+    if (!path.startsWith('/') || path.length > 4096) continue
+    if (typeof icon !== 'string' || icon === '' || icon.length > 40) continue
+    icons[path] = icon
+  }
+  return icons
 }
 
 function loadSettings(): { settings: Settings; error: string } {
@@ -1081,7 +1096,7 @@ export function apply(ctx: PluginScope): void {
       vault: settings.vault,
       name: settings.vault === '' ? '' : basename(settings.vault),
       tree,
-      settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate },
+      settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate, dirIcons: settings.dirIcons },
       recentVaults: settings.recentVaults,
       error,
     }
@@ -1129,8 +1144,12 @@ export function apply(ctx: PluginScope): void {
         updateSettings({
           dailyDir: text(body.dailyDir) || settings.dailyDir,
           dailyTemplate: typeof body.dailyTemplate === 'string' ? body.dailyTemplate : settings.dailyTemplate,
+          ...(body.dirIcons === undefined ? {} : { dirIcons: normalizeDirIcons(body.dirIcons) }),
         })
-        return { settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate }, recentVaults: settings.recentVaults }
+        return {
+          settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate, dirIcons: settings.dirIcons },
+          recentVaults: settings.recentVaults,
+        }
       default:
         throw new Error('Unknown action')
     }

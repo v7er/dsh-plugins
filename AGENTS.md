@@ -8,6 +8,9 @@ Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, five independent plug
 | `dsh-fashlight` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-linear` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-notification` | `index.ts`, `client.js` | TypeScript host, JS client |
+| `dsh-personal-knowledge-base` | `index.ts`, `src/api.ts`, `src/client.tsx` | TypeScript, built by Vite |
+| `dsh-tldraw` | `index.ts`, `src/client.tsx` | TypeScript, client built by Vite |
+| `dsh-voicing-ai` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `simsa` | `index.js` | JavaScript (legacy) |
 | `turn-stats` | `index.ts`, `client.js` | TypeScript host, JS client |
 
@@ -49,6 +52,8 @@ Install only from this list. Node built-ins (`node:*`) are always allowed and ar
 | `@milkdown/*` (core, presets, react, listener, history, clipboard, cursor, utils) | runtime | 2026-12-10: rich Markdown editor in the personal knowledge base; MIT, adds about 0.5 MB gzip to that plugin's client bundle |
 | `vim-prosemirror` | runtime | 2026-12-10: modal Vim keybindings in the personal knowledge base rich editor; MIT, about 50 KB gzip |
 | `prosemirror-history` | runtime | 2026-12-10: undo and redo callbacks for the Vim plugin; MIT, already present as a Milkdown transitive dependency |
+| `cmdk` | dev | 2026-12-10: Mod+K command palette in dsh-enhance; MIT, about 82 KB unpacked, pulls @radix-ui dialog/primitives for listbox and focus semantics |
+| `tldraw` | dev | 2026-12-10: infinite-canvas whiteboard in dsh-tldraw; tldraw license file, 16 MB unpacked, bundles to about 584 KB gzip in that plugin's client |
 | `react` | host-provided | DSH client runtime; never install |
 | `@deepseek-ai/dsh-*` | host-provided | DSH plugin API; never install |
 
@@ -93,7 +98,7 @@ After large code changes: `trail build .`. Save a hard-won fact: `trail note "<l
 Every plugin exposes its actions as one Host slash command with subcommands. The Web GUI's `/` menu lists it automatically; the menu itself needs no client code.
 
 - Register through `ctx.inject(['commands'], ...)`, never a hard `inject` entry. A headless composition has no registry and must still load.
-- One command per plugin, named after the plugin: `/enhance`, `/fashlight`, `/linear`, `/notify`, `/stats`, `/simsa`.
+- One command per plugin, named after the plugin: `/enhance`, `/fashlight`, `/linear`, `/notify`, `/stats`, `/simsa`, `/tldraw`.
 - `input.hint` lists the subcommands: `'<status|sync|tasks>'`.
 - The registry has no subcommand concept. Everything after the name arrives as `rawInput`; parse it yourself.
 - Return `{ kind: 'success' | 'error', text }`. Never throw for user input.
@@ -141,7 +146,7 @@ Client popup, only when the plugin has a client half:
 ```bash
 cd /Users/tuevo/.dsh/plugins
 (cd dsh-enhance && npx tsc --noEmit && npm run build)
-for p in dsh-fashlight dsh-linear dsh-notification turn-stats; do (cd $p && npx tsc --noEmit); done
+for p in dsh-fashlight dsh-linear dsh-notification dsh-tldraw turn-stats; do (cd $p && npx tsc --noEmit); done
 ```
 
 Every converted package carries `"typecheck": "tsc --noEmit"`. A `.ts` entry also needs a load check from the profile directory, which exercises exports resolution, the symlink, and Node type stripping:

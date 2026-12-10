@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="tldraw canvas">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#0f172a"/>
+  <path d="M17 43c6-15 10 7 16-7s8 5 12-3" fill="none" stroke="#9ece6a" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M18 49h28" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+  <circle cx="17" cy="43" r="2.2" fill="#9ece6a"/>
+</svg>

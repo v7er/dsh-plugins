@@ -39,7 +39,7 @@ import { BacklinksDialog, BrokenLinksDialog, CommandPalette, ConfirmDialog, Dail
 import { EditorPane, MilkdownPreview, type EditorMode, type OpenTab } from './editor.tsx'
 import { FEATURES, dailyContentFor, dailyPathFor, type VaultFeature } from './features.ts'
 import { LocaleProvider, translate, type Translate } from './i18n.tsx'
-import { Icon } from './icons.tsx'
+import { Icon, type IconName } from './icons.tsx'
 import { VaultTree } from './tree.tsx'
 import { CSS } from './styles.ts'
 
@@ -86,6 +86,9 @@ const en = {
   'tree.actions': 'Note actions',
   'tree.actionsFor': 'Actions for {name}',
   'tree.rename': 'Rename or move',
+  'tree.changeIcon': 'Change icon',
+  'tree.iconDescription': 'Pick the icon shown before the "{name}" folder.',
+  'tree.iconNone': 'Default folder icon',
   'tree.delete': 'Move to trash',
   'tree.empty': 'No Markdown notes yet.',
   'tree.emptyHint': 'Create a note, or choose a different folder in settings.',
@@ -293,6 +296,9 @@ const zh: Record<keyof typeof en, string> = {
   'tree.actions': '笔记操作',
   'tree.actionsFor': '{name} 的操作',
   'tree.rename': '重命名或移动',
+  'tree.changeIcon': '更改图标',
+  'tree.iconDescription': '选择显示在“{name}”文件夹前的图标。',
+  'tree.iconNone': '默认文件夹图标',
   'tree.delete': '移到回收站',
   'tree.empty': '还没有 Markdown 笔记。',
   'tree.emptyHint': '新建一篇笔记，或在设置中选择其他文件夹。',
@@ -883,6 +889,16 @@ function KnowledgeBase({ t, pickDirectory, openRightPanel }: { t: Translate; pic
 
   const active = tabs.find(tab => tab.path === activePath) ?? null
   const files = useMemo(() => flattenFiles(state?.tree ?? []), [state?.tree])
+  const dirIcons = useMemo(() => {
+    const icons: Record<string, string> = {}
+    const vault = state?.vault ?? ''
+    if (vault === '') return icons
+    const prefix = vault.endsWith('/') ? vault : `${vault}/`
+    for (const [path, icon] of Object.entries(state?.settings.dirIcons ?? {})) {
+      if (path.startsWith(prefix)) icons[path.slice(prefix.length)] = icon
+    }
+    return icons
+  }, [state])
 
   const notify = useCallback((message: string, error = false) => {
     setToast({ message, error })
@@ -910,6 +926,19 @@ function KnowledgeBase({ t, pickDirectory, openRightPanel }: { t: Translate; pic
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const setDirIcon = useCallback((path: string, icon: IconName | null) => {
+    if (state === null) return
+    const key = joinPath(state.vault, path)
+    const dirIcons = { ...state.settings.dirIcons }
+    if (icon === null) delete dirIcons[key]
+    else dirIcons[key] = icon
+    setState({ ...state, settings: { ...state.settings, dirIcons } })
+    updateSettings({ dirIcons }).catch((error: unknown) => {
+      notify(t('toast.settingsFailed', { error: errorText(error) }), true)
+      void refresh(true)
+    })
+  }, [notify, refresh, state, t])
 
   useEffect(() => {
     if (state === null) return
@@ -1886,6 +1915,7 @@ function KnowledgeBase({ t, pickDirectory, openRightPanel }: { t: Translate; pic
                     nodes={state?.tree ?? []}
                     activePath={activePath}
                     collapsed={collapsed}
+                    dirIcons={dirIcons}
                     onToggle={path => setCollapsed(previous => {
                       const next = new Set(previous)
                       if (next.has(path)) next.delete(path)
@@ -1896,6 +1926,7 @@ function KnowledgeBase({ t, pickDirectory, openRightPanel }: { t: Translate; pic
                     onRename={(path, isDir) => { setPrompt({ kind: 'rename', from: path, isDir }); setPromptError('') }}
                     onDelete={(path, isDir) => setDeleteTarget({ path, isDir })}
                     onMove={(from, toDir, isDir) => { void moveEntry(from, toDir, isDir) }}
+                    onSetIcon={setDirIcon}
                   />
                 )}
               </div>

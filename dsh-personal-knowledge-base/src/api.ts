@@ -18,6 +18,8 @@ export type TreeNode = TreeDir | TreeFile
 export interface KbSettings {
   dailyDir: string
   dailyTemplate: string
+  /** Absolute folder path to Tabler icon name. */
+  dirIcons: Record<string, string>
 }
 
 export interface KbState {

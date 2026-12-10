@@ -6,6 +6,7 @@ import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import { createServer as createHttpServer, request } from 'node:http'
 import { existsSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -237,6 +238,114 @@ async function gitRepo(cwd: string): Promise<{ root: string; name: string; branc
     return { root, name: basename(root), branch }
   } catch {
     return undefined
+  }
+}
+
+/** git-bug lives outside the login PATH a desktop launch inherits. */
+const GIT_BUG_BIN = [
+  '/opt/homebrew/bin/git-bug',
+  '/usr/local/bin/git-bug',
+  join(homedir(), 'go', 'bin', 'git-bug'),
+].find((candidate) => existsSync(candidate)) ?? 'git-bug'
+
+/** One issue row the pane's issue menu lists. */
+interface IssueRow {
+  id: string
+  short: string
+  title: string
+  status: 'open' | 'closed'
+  author: string
+  created: string
+  labels: string[]
+}
+
+/** One issue with its comments, for the menu's detail view. */
+interface IssueDetail extends IssueRow {
+  comments: Array<{ author: string; message: string }>
+}
+
+/** Run git-bug in the repository, bounded in time and output. */
+function runGitBug(root: string, args: string[], timeout = 20_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(GIT_BUG_BIN, args, { cwd: root, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve(stdout)
+          return
+        }
+        const detail = `${stderr}${stdout}`.trim()
+        reject(new Error(detail !== ''
+          ? detail.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-2).join(' ')
+          : error.message))
+      })
+  })
+}
+
+/** The identities git-bug knows in this repository. */
+async function gitBugUsers(root: string): Promise<Array<{ name?: string }>> {
+  const raw = await runGitBug(root, ['user', '-f', 'json'])
+  const parsed = JSON.parse(raw === '' ? '[]' : raw)
+  return Array.isArray(parsed) ? parsed : []
+}
+
+/** A git config value, or '' when unset. */
+async function gitConfigValue(root: string, key: string): Promise<string> {
+  try {
+    return (await runGit(root, ['config', '--get', key])).trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Create the single git-bug identity when the repository has none, taking the
+ * name and email from the repository's git identity.
+ *
+ * @returns the name issues are authored as.
+ */
+async function ensureGitBugUser(root: string): Promise<string> {
+  const users = await gitBugUsers(root)
+  if (users.length > 0) return users[0]?.name ?? ''
+  const name = (await gitConfigValue(root, 'user.name')) || 'DSH'
+  const email = (await gitConfigValue(root, 'user.email')) || 'dsh@localhost'
+  await runGitBug(root, ['user', 'new', '--non-interactive', '-n', name, '-e', email])
+  return name
+}
+
+/** A git-bug id as the CLI accepts it: the human or the full hex id. */
+const ISSUE_ID = /^[0-9a-f]{6,64}$/
+
+/** Normalize one `git-bug bug -f json` row. */
+function issueRow(raw: any): IssueRow {
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    short: typeof raw?.human_id === 'string' ? raw.human_id : '',
+    title: typeof raw?.title === 'string' ? raw.title : '',
+    status: raw?.status === 'closed' ? 'closed' : 'open',
+    author: typeof raw?.author?.name === 'string' ? raw.author.name : '',
+    created: typeof raw?.create_time?.time === 'string' ? raw.create_time.time : '',
+    labels: Array.isArray(raw?.labels) ? raw.labels.filter((label: unknown): label is string => typeof label === 'string') : [],
+  }
+}
+
+/** Every issue in the repository, oldest first as git-bug sorts them. */
+async function listIssues(root: string): Promise<IssueRow[]> {
+  const raw = await runGitBug(root, ['bug', '-f', 'json'])
+  const parsed = JSON.parse(raw === '' ? '[]' : raw)
+  return Array.isArray(parsed) ? parsed.map(issueRow) : []
+}
+
+/** One issue with its comments. */
+async function showIssue(root: string, id: string): Promise<IssueDetail> {
+  const parsed = JSON.parse(await runGitBug(root, ['bug', 'show', id, '-f', 'json']))
+  return {
+    ...issueRow(parsed),
+    comments: Array.isArray(parsed?.comments)
+      ? parsed.comments.map((comment: any) => ({
+          author: typeof comment?.author?.name === 'string' ? comment.author.name : '',
+          message: typeof comment?.message === 'string' ? comment.message : '',
+        }))
+      : [],
   }
 }
 
@@ -1096,6 +1205,89 @@ export function apply(ctx: any, config: any = {}) {
       }
     },
   }), 'dsh-enhance: git route')
+
+  // Issues for the Git pane's menu: git-bug refs in the same repository, with
+  // one identity created from the repository's git config when none exists.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-enhance/issues',
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        sendJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      try {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const body = req.method === 'POST' ? await readJson(req) : {}
+        const cwd = req.method === 'POST'
+          ? (typeof body.cwd === 'string' ? body.cwd : '')
+          : (url.searchParams.get('cwd') ?? '')
+        if (cwd === '' || !existsSync(cwd)) throw new Error('cwd not found')
+        const repo = await gitRepo(cwd)
+        if (repo === undefined) {
+          sendJson(res, 200, { available: false, reason: 'not a repository' })
+          return
+        }
+        const root = realpathSync(repo.root)
+        const op = req.method === 'POST'
+          ? (typeof body.op === 'string' ? body.op : '')
+          : (url.searchParams.get('op') ?? 'list')
+        const issueId = req.method === 'POST'
+          ? (typeof body.id === 'string' ? body.id : '')
+          : (url.searchParams.get('id') ?? '')
+        const text = (value: unknown, limit: number): string => {
+          const trimmed = typeof value === 'string' ? value.trim() : ''
+          if (trimmed.length > limit) throw new Error('text is too long')
+          return trimmed
+        }
+
+        if (op === 'list') {
+          sendJson(res, 200, { available: true, user: await ensureGitBugUser(root), issues: await listIssues(root) })
+          return
+        }
+        if (op === 'show') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          await ensureGitBugUser(root)
+          sendJson(res, 200, { issue: await showIssue(root, issueId) })
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'method not allowed' })
+          return
+        }
+        if (op === 'new') {
+          const title = text(body.title, 200)
+          const message = text(body.message, 100_000)
+          if (title === '') throw new Error('title is required')
+          await ensureGitBugUser(root)
+          await runGitBug(root, message === '' ? ['bug', 'new', '-t', title] : ['bug', 'new', '-t', title, '-m', message])
+          sendJson(res, 200, { ok: true, issues: await listIssues(root) })
+          return
+        }
+        if (op === 'comment') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          const message = text(body.message, 100_000)
+          if (message === '') throw new Error('message is required')
+          await ensureGitBugUser(root)
+          await runGitBug(root, ['bug', 'comment', 'new', issueId, '-m', message])
+          sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        if (op === 'status') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          if (body.status !== 'open' && body.status !== 'closed') throw new Error('status must be open or closed')
+          await ensureGitBugUser(root)
+          await runGitBug(root, ['bug', 'status', body.status, issueId])
+          sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        sendJson(res, 400, { error: 'unknown op' })
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error)
+        sendJson(res, 400, { error: /ENOENT/.test(text) ? 'git-bug is not installed' : text })
+      }
+    },
+  }), 'dsh-enhance: issues route')
 
   const jsonFileRoute = (path: string, filePath: string, fallback: any) => ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

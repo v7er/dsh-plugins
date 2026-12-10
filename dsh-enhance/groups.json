@@ -2,7 +2,7 @@
   "groups": [
     {
       "id": "v7e",
-      "title": "v7e",
+      "title": "20plus.app",
       "icon": "briefcase",
       "workspaces": [
         "/Users/tuevo/v7e/aidesk",
@@ -10,8 +10,7 @@
         "/Users/tuevo/v7e/20plus/epocket",
         "/Users/tuevo/v7e/20plus/grandpa",
         "/Users/tuevo/v7e/tools/reins",
-        "/Users/tuevo/v7e/20plus/yourcv",
-        "/Users/tuevo/v7e/3d/polyfork"
+        "/Users/tuevo/v7e/20plus/yourcv"
       ]
     },
     {
@@ -19,7 +18,8 @@
       "title": "websites",
       "icon": "globe",
       "workspaces": [
-        "/Users/tuevo/Projects/websites/tse"
+        "/Users/tuevo/Projects/websites/tse",
+        "/Users/tuevo/Projects/websites/tktdesign"
       ]
     },
     {
@@ -30,6 +30,13 @@
         "/Users/tuevo/.dsh/plugins",
         "/Users/tuevo/.dotfiles/.agents",
         "/Users/tuevo/Downloads/blenderCharacter"
+      ]
+    },
+    {
+      "id": "lab",
+      "title": "lab",
+      "workspaces": [
+        "/Users/tuevo/v7e/3d/polyfork"
       ]
     }
   ]

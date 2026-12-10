@@ -597,10 +597,13 @@ export function apply(ctx: any, config: any = {}) {
     }
   }
 
-  const stopEditor = (editorId: string) => {
-    const editor = editors.get(editorId)
+  // One process per editor and workspace folder: each workspace gets its own editor with its own cwd.
+  const editorKey = (editorId: string, cwd: string) => `${editorId}\u0000${cwd}`
+
+  const stopEditorEntry = (key: string) => {
+    const editor = editors.get(key)
     if (editor === undefined) return false
-    editors.delete(editorId)
+    editors.delete(key)
     killEditorProcess(editor.proc)
     try {
       editor.proxy?.server?.close()
@@ -610,18 +613,27 @@ export function apply(ctx: any, config: any = {}) {
     return true
   }
 
+  const stopEditor = (editorId: string) => {
+    let stopped = false
+    for (const key of [...editors.keys()]) {
+      if (editors.get(key)?.editorId === editorId) stopped = stopEditorEntry(key) || stopped
+    }
+    return stopped
+  }
+
   const startEditor = async (editorId: string, requestedCwd?: string) => {
-    // shortcut: one process per editor id survives its tab closing, at most five, killed on plugin unload.
+    // shortcut: one process per editor per cwd survives its tab closing, at most five, killed on plugin unload.
     const def = editorDefs().find((editor) => editor.id === editorId)
     if (def === undefined) throw new Error(`unknown editor: ${editorId}`)
     if (def.type === 'novnc') {
       if (typeof def.url !== 'string' || def.url === '') throw new Error('noVNC URL not configured')
       return { editorId: def.id, url: def.url }
     }
-    const existing = editors.get(def.id)
+    const cwd = editorCwd(requestedCwd)
+    const key = editorKey(def.id, cwd)
+    const existing = editors.get(key)
     if (existing !== undefined) return { editorId: def.id, url: existing.url }
     if (editors.size >= maxEditors) throw new Error('editor limit reached')
-    const cwd = editorCwd(requestedCwd)
 
     if (def.type === 'native') {
       if (def.app === undefined || !appExists(def.app)) throw new Error(`${def.app ?? def.id} not installed`)
@@ -645,10 +657,10 @@ export function apply(ctx: any, config: any = {}) {
       ]
       const proc = spawn(def.command as string, args, { stdio: ['ignore', 'ignore', 'pipe'], env: editorEnv(), detached: true })
       const entry: any = { editorId: def.id, id: `e${++editorSequence}`, port, proc, url: undefined }
-      editors.set(def.id, entry)
+      editors.set(key, entry)
       proc.stderr.on('data', () => {})
       proc.on('exit', () => {
-        if (editors.get(def.id) === entry) editors.delete(def.id)
+        if (editors.get(key) === entry) editors.delete(key)
         try {
           entry.proxy?.server?.close()
         } catch {
@@ -661,7 +673,7 @@ export function apply(ctx: any, config: any = {}) {
         entry.proxy = proxy
         entry.url = `http://127.0.0.1:${proxy.port}/`
       } catch (error) {
-        stopEditor(def.id)
+        stopEditorEntry(key)
         throw error
       }
       return { editorId: def.id, url: entry.url }
@@ -685,14 +697,14 @@ export function apply(ctx: any, config: any = {}) {
     ]
     const proc = spawn(ttydPath, args, { stdio: ['ignore', 'ignore', 'pipe'], env: editorEnv(), detached: true })
     const entry = { editorId: def.id, id: `e${++editorSequence}`, port, proc, url: `http://127.0.0.1:${port}/` }
-    editors.set(def.id, entry)
+    editors.set(key, entry)
     proc.on('exit', () => {
-      if (editors.get(def.id) === entry) editors.delete(def.id)
+      if (editors.get(key) === entry) editors.delete(key)
     })
     proc.stderr.on('data', () => {})
     await new Promise((resolve) => setTimeout(resolve, 250))
     if (proc.exitCode !== null) {
-      editors.delete(def.id)
+      editors.delete(key)
       throw new Error(`${def.command} exited before listening`)
     }
     return { editorId: def.id, url: entry.url }
@@ -1222,6 +1234,6 @@ export function apply(ctx: any, config: any = {}) {
 
   ctx.effect(() => () => {
     for (const id of [...terminals.keys()]) close(id)
-    for (const id of [...editors.keys()]) stopEditor(id)
+    for (const key of [...editors.keys()]) stopEditorEntry(key)
   }, 'dsh-enhance: terminal cleanup')
 }

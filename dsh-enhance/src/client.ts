@@ -145,6 +145,8 @@ let layoutService: any = null
       'browser.newGroup': 'New group',
       'browser.groupName': 'Group name',
       'browser.addFolder': 'Add folder…',
+      'browser.deleteGroup': 'Delete group',
+      'browser.deleteGroupConfirm': 'Delete group "{title}"? Its workspaces stay in the sidebar.',
       'browser.ungroupDrop': 'Drop here to remove from group',
       'header.back': 'Back to the previous panel',
       'header.project': 'Project',
@@ -364,6 +366,8 @@ let layoutService: any = null
       'browser.newGroup': '新建分组',
       'browser.groupName': '分组名称',
       'browser.addFolder': '添加文件夹…',
+      'browser.deleteGroup': '删除分组',
+      'browser.deleteGroupConfirm': '删除分组“{title}”？其中的工作区会保留在侧边栏。',
       'browser.ungroupDrop': '拖到此处从分组中移除',
       'header.back': '返回上一个面板',
       'header.project': '项目',
@@ -1729,6 +1733,17 @@ let layoutService: any = null
         }).catch(() => {})
       }
 
+      const deleteGroup = (groupId) => {
+        const next = groups.filter((group) => group.id !== groupId)
+        if (next.length === groups.length) return
+        setGroups(next)
+        void fetch('/dsh-enhance/groups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ groups: next }),
+        }).catch(() => {})
+      }
+
       const addFolderToGroup = (groupId) => {
         void pickDirectory().then((path) => {
           if (path === null) return
@@ -2002,6 +2017,17 @@ let layoutService: any = null
           h('div', { className: 'dsh-enhance-row', style: { ...workspaceRowStyle, paddingLeft: '8px', position: 'relative' } },
             h('span', { style: workspaceTitleStyle }, group.title),
             h('span', { style: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' } }, String(members.length)),
+            members.length === 0
+              ? h('button', {
+                  type: 'button',
+                  style: actionStyle,
+                  title: t('browser.deleteGroup'),
+                  'aria-label': t('browser.deleteGroup'),
+                  onClick: () => {
+                    if (window.confirm(t('browser.deleteGroupConfirm', { title: group.title }))) deleteGroup(group.id)
+                  },
+                }, h(WorkspaceIcon, { name: 'trash-2', size: 13 }))
+              : null,
             h('button', {
               type: 'button',
               style: actionStyle,

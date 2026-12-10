@@ -45,6 +45,7 @@ Install only from this list. Node built-ins (`node:*`) are always allowed and ar
 | `@types/react` | dev | React types |
 | `@xyflow/react` | dev | 2026-11-19: realtime turn graph canvas in the Flow view; MIT, bundled into the client |
 | `shiki` | dev | 2026-12-08: syntax highlighting for the Git split file and diff views; MIT, all bundled languages, inlined into the client |
+| `mermaid` | runtime | 2026-12-09: offline diagram rendering in the personal knowledge base editor; MIT, about 3 MB in that plugin's client bundle |
 | `react` | host-provided | DSH client runtime; never install |
 | `@deepseek-ai/dsh-*` | host-provided | DSH plugin API; never install |
 

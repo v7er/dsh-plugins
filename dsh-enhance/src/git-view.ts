@@ -1507,7 +1507,7 @@ export function GitSplit({
     void fetch('/dsh-enhance/editors', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ op: 'start', editor: editor.id, cwd: repo?.root }),
+      body: JSON.stringify({ op: 'start', editor: editor.id, cwd: repoCwd }),
     })
       .then(async (response) => {
         const data = await response.json().catch(() => ({}))

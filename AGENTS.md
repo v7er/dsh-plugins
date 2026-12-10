@@ -10,6 +10,7 @@ Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, five independent plug
 | `dsh-notification` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-personal-knowledge-base` | `index.ts`, `src/api.ts`, `src/client.tsx` | TypeScript, built by Vite |
 | `dsh-tldraw` | `index.ts`, `src/client.tsx` | TypeScript, client built by Vite |
+| `dsh-workspace` | `src/index.ts`, `src/client.ts` | TypeScript, client built by Vite |
 | `dsh-voicing-ai` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `simsa` | `index.js` | JavaScript (legacy) |
 | `turn-stats` | `index.ts`, `client.js` | TypeScript host, JS client |

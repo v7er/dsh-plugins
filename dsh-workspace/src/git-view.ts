@@ -105,7 +105,7 @@ interface NoticeAction {
 /** The pane's last action line: a result, a warning with a retry, or a failure. */
 type Notice = { kind: 'ok' | 'warn' | 'error'; text: string; action?: NoticeAction }
 
-/** One row of the editor popover, as `/dsh-enhance/editors` reports it. */
+/** One row of the editor popover, as `/dsh-workspace/editors` reports it. */
 interface EditorChoice {
   id: string
   label: string
@@ -127,7 +127,7 @@ interface EditorTab {
   url: string
 }
 
-/** One git-bug issue as `/dsh-enhance/issues` lists it. */
+/** One git-bug issue as `/dsh-workspace/issues` lists it. */
 interface IssueRow {
   id: string
   short: string
@@ -171,7 +171,7 @@ function phaseOf(session: any, conversation: any): string {
 
 async function fetchGit(params: Record<string, string>): Promise<any> {
   const query = new URLSearchParams(params).toString()
-  const response = await fetch('/dsh-enhance/git?' + query, { cache: 'no-store' })
+  const response = await fetch('/dsh-workspace/git?' + query, { cache: 'no-store' })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
   return data
@@ -180,7 +180,7 @@ async function fetchGit(params: Record<string, string>): Promise<any> {
 /** Working-tree and commit actions post to the same route. */
 async function postGit(params: Record<string, string>, body: object): Promise<any> {
   const query = new URLSearchParams(params).toString()
-  const response = await fetch('/dsh-enhance/git?' + query, {
+  const response = await fetch('/dsh-workspace/git?' + query, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -193,7 +193,7 @@ async function postGit(params: Record<string, string>, body: object): Promise<an
 /** The pane's issue menu talks to its own same-origin route. */
 async function fetchIssues(params: Record<string, string>): Promise<any> {
   const query = new URLSearchParams(params).toString()
-  const response = await fetch('/dsh-enhance/issues?' + query, { cache: 'no-store' })
+  const response = await fetch('/dsh-workspace/issues?' + query, { cache: 'no-store' })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : String(response.status))
   return data
@@ -201,7 +201,7 @@ async function fetchIssues(params: Record<string, string>): Promise<any> {
 
 /** Creating, commenting, and closing issues post to the same route. */
 async function postIssues(body: object): Promise<any> {
-  const response = await fetch('/dsh-enhance/issues', {
+  const response = await fetch('/dsh-workspace/issues', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -1890,7 +1890,7 @@ export function GitSplit({
   React.useEffect(() => {
     if (!editorMenu) return () => {}
     let live = true
-    void fetch('/dsh-enhance/editors')
+    void fetch('/dsh-workspace/editors')
       .then((response) => response.json())
       .then((data) => {
         if (live) {
@@ -1970,7 +1970,7 @@ export function GitSplit({
     if (editor.available !== true || editorBusy !== null) return
     setEditorBusy(editor.id)
     setEditorError(null)
-    void fetch('/dsh-enhance/editors', {
+    void fetch('/dsh-workspace/editors', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ op: 'start', editor: editor.id, cwd: repoCwd }),
@@ -2192,7 +2192,7 @@ export function GitSplit({
   // Ref writes push at once; the poll above remains the fallback if SSE drops.
   React.useEffect(() => {
     if (repoCwd === undefined || repo?.root === undefined) return () => {}
-    const source = new EventSource('/dsh-enhance/git?op=watch&cwd=' + encodeURIComponent(repoCwd))
+    const source = new EventSource('/dsh-workspace/git?op=watch&cwd=' + encodeURIComponent(repoCwd))
     source.onmessage = () => setVersion((value) => value + 1)
     return () => source.close()
   }, [repoCwd, repo?.root])

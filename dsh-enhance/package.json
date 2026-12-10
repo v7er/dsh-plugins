@@ -9,7 +9,7 @@
     "build:client": "vite build --config vite.config.ts",
     "build:host": "vite build --config vite.host.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/flow-graph.test.ts src/flow-markdown.test.ts src/flow-review.test.ts src/git-tree.test.ts src/git-diff.test.ts src/git-graph.test.ts src/highlight-lang.test.ts src/git-write.test.ts"
+    "test": "node --test src/flow-graph.test.ts src/flow-markdown.test.ts src/flow-review.test.ts"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -45,7 +45,6 @@
     "@types/react": "^19.3.0",
     "@xyflow/react": "^13.0.2",
     "cmdk": "^1.1.1",
-    "shiki": "4.6.1",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"
   }

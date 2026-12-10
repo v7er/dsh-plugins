@@ -49,7 +49,7 @@ test('writing an edited file respects mtime, size, and the repository root', asy
       } },
     }
     apply(ctx, {})
-    const route = routes.get('/dsh-enhance/git')
+    const route = routes.get('/dsh-workspace/git')
     assert.ok(route !== undefined)
     const base = '?op=write&cwd=' + encodeURIComponent(root)
 

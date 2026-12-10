@@ -5,6 +5,7 @@
 *.db-wal
 *.db-shm
 *.db-journal
+.pnpm-store
 
 # Local editor settings
 .claude/settings.local.json

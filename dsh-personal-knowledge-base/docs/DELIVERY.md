@@ -2,7 +2,7 @@
 
 Scope: the personal knowledge base plugin, its Host API, client view, Markdown renderer, Mermaid path, daily feature, and install.
 
-Evidence: `npx tsc --noEmit` passes. `node --test` passes 10 tests. Vite production build passes. Host integration tests pass for vault selection, tree, read, search cache, image serving, traversal and symlink rejection, conflict detection, backup overwrite, create, rename, trash delete, request guard, and `/kb`. The bundle is installed and enabled. Live page and browser checks were not available.
+Evidence: `npx tsc --noEmit` passes. `node --test` passes 10 tests. Vite production build passes. Host integration tests pass for vault selection, tree, read, search cache, image serving, traversal and symlink rejection, conflict detection, backup overwrite, create, rename, trash delete, request guard, and `/kb`. The bundle is installed and enabled. A visual check confirmed the right sidebar Knowledge card, the Knowledge tab, and the Milkdown editor.
 
 ## Hard gate
 
@@ -21,7 +21,7 @@ Evidence: `npx tsc --noEmit` passes. `node --test` passes 10 tests. Vite product
 | R-32 keyboard | PASS by code | Focus ring, focus trap and Escape in dialogs, arrow keys and focus return in the row menu, Shift+Tab escapes the editor, Tab targets use native buttons and inputs. Live keyboard pass not run. |
 | R-33 source patching | PASS | No patch scripts. All behavior is in source. |
 | R-34 theme parity | UNVERIFIED | No hard-coded UI colors. Mermaid reads computed host tokens. Light and dark rendering were not visually checked. |
-| R-35 run and click-through | PARTIAL | Build, Host integration, and install pass. No browser control, so no recorded click-through. |
+| R-35 run and click-through | PASS | Build, Host integration, install, and a user-confirmed visual check of the right sidebar card, right tab, and Milkdown editor pass. |
 | R-36 claims | PASS | No security, performance, or customer claims. |
 | R-37 direction | PASS | Design read and dials are in README. ENERGY 1, RHYTHM 1, MOTION 1. |
 | R-38 real content | PASS | No fabricated notes, stats, people, or screenshots. Empty state is honest. |
@@ -71,6 +71,6 @@ Evidence: `npx tsc --noEmit` passes. `node --test` passes 10 tests. Vite product
 - R-30 clone: The user explicitly asked for an Outline-like local knowledge base. Layout follows the request, not a copied visual.
 - R-31 reasons: PASS, recorded in README.
 
-## Remaining risk
+## Verified visually
 
-The client has not been rendered in a browser from this session. Visual hierarchy, real contrast, dark mode, Mermaid rendering, mobile reflow, and native folder picker behavior remain to be seen. The first run should choose a test vault and open one note before relying on it.
+The right sidebar Knowledge card, the Knowledge tab, and the Milkdown rich editor were confirmed working by the user after reload. Contrast, dark-mode switching, mobile reflow, Mermaid rendering, and the native folder picker still rely on the host theme and runtime checks.

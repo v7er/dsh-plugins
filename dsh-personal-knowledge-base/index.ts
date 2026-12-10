@@ -28,7 +28,10 @@ export const inject = ['webServer']
 
 const here = dirname(fileURLToPath(import.meta.url))
 const configPath = join(here, 'config.json')
+const clientErrorPath = join(here, 'client-errors.log')
 const MAX_BODY_BYTES = 2 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 const MAX_SEARCH_FILES = 4000
 const MAX_TREE_ENTRIES = 5000
@@ -46,10 +49,11 @@ const IMAGE_TYPES = new Map([
 ])
 const SKIP_DIRS = new Set(['node_modules', '.git', '.obsidian', '.trash', '.dsh-kb-trash', '.DS_Store'])
 
-interface Settings {
+export interface Settings {
   vault: string
   dailyDir: string
   dailyTemplate: string
+  recentVaults: string[]
 }
 
 const DEFAULT_TEMPLATE = '# {date}\n\n## Notes\n\n'
@@ -58,6 +62,7 @@ const DEFAULTS: Settings = {
   vault: '',
   dailyDir: 'Daily',
   dailyTemplate: DEFAULT_TEMPLATE,
+  recentVaults: [],
 }
 
 interface WebServerRoute {
@@ -110,6 +115,36 @@ interface SearchHit {
   matches: number
 }
 
+interface Backlink {
+  path: string
+  title: string
+  excerpt: string
+}
+
+interface TrashEntry {
+  trash: string
+  original: string
+  deletedAt: string
+}
+
+interface TagInfo {
+  tag: string
+  count: number
+  paths: string[]
+}
+
+interface BrokenLink {
+  from: string
+  target: string
+  line: number
+  kind: 'wiki' | 'markdown'
+}
+
+interface OrphanNote {
+  path: string
+  title: string
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -128,7 +163,10 @@ function normalizeSettings(input: unknown): Settings {
     ? value.dailyTemplate
     : DEFAULTS.dailyTemplate
   const dailyTemplate = template.slice(0, 100_000)
-  return { vault, dailyDir, dailyTemplate }
+  const recentVaults = Array.isArray(value.recentVaults)
+    ? value.recentVaults.filter((entry): entry is string => typeof entry === 'string' && entry !== '').slice(0, 8)
+    : []
+  return { vault, dailyDir, dailyTemplate, recentVaults }
 }
 
 function loadSettings(): { settings: Settings; error: string } {
@@ -207,7 +245,7 @@ function insideVault(root: string, value: string, mode: 'read' | 'write' | 'crea
   return { path: target, relative: rel }
 }
 
-function listTree(settings: Settings): TreeNode[] {
+export function listTree(settings: Settings): TreeNode[] {
   const root = vaultRoot(settings)
   let count = 0
   const walk = (dir: string, rel: string, depth: number): Array<TreeDir | TreeFile> => {
@@ -222,10 +260,8 @@ function listTree(settings: Settings): TreeNode[] {
       const childPath = join(dir, entry.name)
       if (entry.isDirectory()) {
         const children = walk(childPath, childRel, depth + 1)
-        if (children.length > 0) {
-          nodes.push({ type: 'dir', name: entry.name, path: childRel, children })
-          count += 1
-        }
+        nodes.push({ type: 'dir', name: entry.name, path: childRel, children })
+        count += 1
         continue
       }
       if (!entry.isFile() || !isNote(entry.name)) continue
@@ -238,6 +274,32 @@ function listTree(settings: Settings): TreeNode[] {
     return [...dirs, ...files]
   }
   return walk(root, '', 0)
+}
+
+
+export function uploadImage(settings: Settings, notePath: string, name: string, data: string): { path: string } {
+  const root = vaultRoot(settings)
+  const note = notePath === '' ? '' : assertRelative(notePath)
+  const extension = extname(name).toLowerCase()
+  if (!IMAGE_TYPES.has(extension)) throw new Error('Only png, jpeg, gif, webp, and avif images are supported')
+  const buffer = Buffer.from(data, 'base64')
+  if (buffer.length === 0) throw new Error('The image is empty')
+  if (buffer.length > MAX_IMAGE_BYTES) throw new Error('The image is larger than 12 MB')
+  const folder = note === '' || dirname(note) === '.' ? 'assets' : `${dirname(note)}/assets`
+  const stem = basename(name, extension)
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'image'
+  let relativePath = `${folder}/${stem}${extension}`
+  let counter = 2
+  while (existsSync(join(root, relativePath))) {
+    relativePath = `${folder}/${stem}-${counter}${extension}`
+    counter += 1
+  }
+  const target = insideVault(root, relativePath, 'create')
+  mkdirSync(dirname(target.path), { recursive: true })
+  writeFileSync(target.path, buffer, { flag: 'wx' })
+  return { path: target.relative }
 }
 
 function readAsset(settings: Settings, path: string): { body: Buffer; type: string } {
@@ -272,9 +334,81 @@ function atomicWrite(path: string, content: string): void {
   }
 }
 
+
+function trashDirectory(settings: Settings): string {
+  return join(vaultRoot(settings), '.dsh-kb-trash')
+}
+
+function readTrashIndex(settings: Settings): TrashEntry[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(trashDirectory(settings), 'index.json'), 'utf8'))
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((entry): entry is TrashEntry => (
+      typeof entry === 'object' && entry !== null
+      && typeof (entry as TrashEntry).trash === 'string'
+      && typeof (entry as TrashEntry).original === 'string'
+      && typeof (entry as TrashEntry).deletedAt === 'string'
+    ))
+  } catch {
+    return []
+  }
+}
+
+function writeTrashIndex(settings: Settings, entries: TrashEntry[]): void {
+  const trash = trashDirectory(settings)
+  mkdirSync(trash, { recursive: true })
+  atomicWrite(join(trash, 'index.json'), `${JSON.stringify(entries, null, 2)}\n`)
+}
+
+export function listTrash(settings: Settings): TrashEntry[] {
+  const trash = trashDirectory(settings)
+  if (!existsSync(trash)) return []
+  const indexed = readTrashIndex(settings)
+  const known = new Set(indexed.map(entry => entry.trash))
+  const entries = [...indexed]
+  for (const name of readdirSync(trash)) {
+    if (name === 'index.json' || name === 'backups' || name.startsWith('.') || known.has(name)) continue
+    entries.push({ trash: name, original: '', deletedAt: '' })
+  }
+  return entries
+    .filter(entry => existsSync(join(trash, entry.trash)))
+    .sort((left, right) => right.deletedAt.localeCompare(left.deletedAt))
+}
+
+export function restoreTrash(settings: Settings, trashName: string): { path: string } {
+  if (trashName === '' || basename(trashName) !== trashName || trashName.includes('\\') || trashName.startsWith('.')) {
+    throw new Error('Invalid trash entry')
+  }
+  const trash = trashDirectory(settings)
+  const source = join(trash, trashName)
+  if (!existsSync(source)) throw new Error('That trash entry no longer exists')
+  const entries = readTrashIndex(settings)
+  const entry = entries.find(candidate => candidate.trash === trashName)
+  if (entry === undefined || entry.original === '') throw new Error('This entry has no original path')
+  const root = vaultRoot(settings)
+  const target = insideVault(root, entry.original, 'create')
+  if (existsSync(target.path)) throw new Error('The original path is occupied')
+  mkdirSync(dirname(target.path), { recursive: true })
+  renameSync(source, target.path)
+  writeTrashIndex(settings, entries.filter(candidate => candidate.trash !== trashName))
+  return { path: target.relative }
+}
+
+export function purgeTrash(settings: Settings, trashName: string): { removed: string } {
+  if (trashName === '' || basename(trashName) !== trashName || trashName.includes('\\') || trashName.startsWith('.')) {
+    throw new Error('Invalid trash entry')
+  }
+  const trash = trashDirectory(settings)
+  const target = join(trash, trashName)
+  if (!existsSync(target)) throw new Error('That trash entry no longer exists')
+  rmSync(target, { recursive: true, force: true })
+  writeTrashIndex(settings, readTrashIndex(settings).filter(candidate => candidate.trash !== trashName))
+  return { removed: trashName }
+}
+
 function copyToTrash(settings: Settings, path: string): string {
   const root = vaultRoot(settings)
-  const trash = join(root, '.dsh-kb-trash')
+  const trash = join(root, '.dsh-kb-trash', 'backups')
   mkdirSync(trash, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const destination = join(trash, `${stamp}-${randomUUID().slice(0, 8)}-${basename(path)}`)
@@ -351,26 +485,119 @@ function createFolder(settings: Settings, path: string): { path: string } {
   return { path: target.relative }
 }
 
-function renameEntry(settings: Settings, from: string, to: string): { path: string } {
+export function relativeNotePath(fromNote: string, toNote: string): string {
+  const from = fromNote.split('/').slice(0, -1)
+  const to = toNote.split('/')
+  let shared = 0
+  while (shared < from.length && shared < to.length && from[shared] === to[shared]) shared += 1
+  return [...from.slice(shared).map(() => '..'), ...to.slice(shared)].join('/')
+}
+
+function rewriteNoteLinks(content: string, notePath: string, oldRel: string, newRel: string): { content: string; changes: number } {
+  const oldNoExt = oldRel.replace(/\.(md|markdown)$/i, '')
+  const newNoExt = newRel.replace(/\.(md|markdown)$/i, '')
+  const oldTitle = basename(oldRel).replace(/\.(md|markdown)$/i, '')
+  const newTitle = basename(newRel).replace(/\.(md|markdown)$/i, '')
+  let changes = 0
+  let inFence = false
+  const lines = content.split('\n').map(line => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence
+      return line
+    }
+    if (inFence) return line
+    let next = line.replace(/\[\[([^\]|#]+)(#[^\]|]*)?(\|[^\]]*)?\]\]/g, (match, rawTarget: string, section?: string, alias?: string) => {
+      const target = rawTarget.trim()
+      const exact = target === oldRel || target === oldNoExt
+      const byTitle = target === oldTitle && !target.includes('/')
+      if (!exact && !byTitle) return match
+      changes += 1
+      return `[[${exact ? newNoExt : newTitle}${section ?? ''}${alias ?? ''}]]`
+    })
+    next = next.replace(/(!?)\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)/g, (match, image: string, label: string, rawHref: string) => {
+      if (image === '!') return match
+      const href = rawHref.replace(/^<|>$/g, '')
+      if (normalizeLinkPath(notePath, href) !== oldRel) return match
+      changes += 1
+      const relativeTarget = href.startsWith('/') ? `/${newRel}` : relativeNotePath(notePath, newRel)
+      const wrapped = rawHref.startsWith('<') || /\s/.test(relativeTarget) ? `<${relativeTarget}>` : relativeTarget
+      return `[${label}](${wrapped})`
+    })
+    return next
+  })
+  return { content: lines.join('\n'), changes }
+}
+
+function updateLinks(settings: Settings, oldRel: string, newRel: string): { updated: number; warning: string } {
+  const root = vaultRoot(settings)
+  let updated = 0
+  let warning = ''
+  let visited = 0
+  const walk = (dir: string, rel: string): void => {
+    if (visited >= MAX_SEARCH_FILES) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_SEARCH_FILES) break
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
+      const childPath = join(dir, entry.name)
+      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(childPath, childRel)
+        continue
+      }
+      if (!entry.isFile() || !isNote(entry.name)) continue
+      visited += 1
+      try {
+        const stats = statSync(childPath)
+        if (stats.size > MAX_FILE_BYTES) continue
+        const original = readFileSync(childPath, 'utf8')
+        const rewritten = rewriteNoteLinks(original, childRel, oldRel, newRel)
+        if (rewritten.changes === 0) continue
+        copyToTrash(settings, childPath)
+        atomicWrite(childPath, rewritten.content)
+        updated += 1
+      } catch (error) {
+        warning = message(error)
+      }
+    }
+  }
+  walk(root, '')
+  return { updated, warning }
+}
+
+export function renameEntry(settings: Settings, from: string, to: string, updateBacklinks = false): { path: string; updated: number; warning: string } {
   const root = vaultRoot(settings)
   const source = insideVault(root, from, 'read')
   const target = insideVault(root, to, 'create')
   if (!existsSync(source.path)) throw new Error('The item no longer exists')
   if (existsSync(target.path)) throw new Error('The destination already exists')
   mkdirSync(dirname(target.path), { recursive: true })
+  const wasNote = isNote(source.relative)
+  const oldRel = source.relative
   renameSync(source.path, target.path)
-  return { path: target.relative }
+  if (!wasNote || !updateBacklinks) return { path: target.relative, updated: 0, warning: '' }
+  return { path: target.relative, ...updateLinks(settings, oldRel, target.relative) }
 }
 
-function moveToTrash(settings: Settings, path: string): { path: string } {
+export function moveToTrash(settings: Settings, path: string): { path: string } {
   const root = vaultRoot(settings)
   const target = insideVault(root, path, 'read')
   if (!existsSync(target.path)) throw new Error('The item no longer exists')
   const trash = join(root, '.dsh-kb-trash')
   mkdirSync(trash, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const destination = join(trash, `${stamp}-${randomUUID().slice(0, 8)}-${basename(target.path)}`)
+  const name = `${stamp}-${randomUUID().slice(0, 8)}-${basename(target.path)}`
+  const destination = join(trash, name)
   renameSync(target.path, destination)
+  writeTrashIndex(settings, [
+    { trash: name, original: target.relative, deletedAt: new Date().toISOString() },
+    ...readTrashIndex(settings),
+  ])
   return { path: relative(root, destination).split(sep).join('/') }
 }
 
@@ -396,6 +623,311 @@ function ensureDaily(settings: Settings): { path: string; created: boolean } {
     return { path, created: true }
   }
   return { path, created: false }
+}
+
+
+function normalizeLinkPath(from: string, raw: string): string {
+  const href = raw.replace(/^<|>$/g, '').split('#')[0] ?? ''
+  if (href === '' || /^[a-z][a-z0-9+.-]*:/i.test(href)) return ''
+  const base = href.startsWith('/') ? [] : from.split('/').slice(0, -1)
+  const parts = [...base, ...href.replace(/^\/+/, '').split('/')]
+  const normalized: string[] = []
+  for (const part of parts) {
+    let decoded = part
+    try {
+      decoded = decodeURIComponent(part)
+    } catch {
+      // Keep malformed escapes literal.
+    }
+    if (decoded === '' || decoded === '.') continue
+    if (decoded === '..') normalized.pop()
+    else normalized.push(decoded)
+  }
+  const path = normalized.join('/')
+  return /\.(md|markdown)$/i.test(path) ? path : `${path}.md`
+}
+
+function linkMatches(from: string, raw: string, target: string, wiki: boolean): boolean {
+  if (wiki) {
+    const clean = raw.split('|')[0]?.split('#')[0]?.trim() ?? ''
+    if (clean === '') return false
+    const wanted = /\.(md|markdown)$/i.test(clean) ? clean : `${clean}.md`
+    if (wanted === target) return true
+    if (target.endsWith(`/${wanted}`)) return true
+    return basename(target).replace(/\.(md|markdown)$/i, '') === basename(wanted).replace(/\.(md|markdown)$/i, '')
+      && (clean.includes('/') === false)
+  }
+  return normalizeLinkPath(from, raw) === target
+}
+
+
+export function extractTags(content: string): string[] {
+  const tags = new Set<string>()
+  const frontmatter = /^---\n([\s\S]*?)\n---/.exec(content)
+  if (frontmatter !== null) {
+    const block = frontmatter[1]
+    const inline = /^tags\s*:\s*\[([^\]]*)\]/im.exec(block)
+    if (inline !== null) {
+      for (const value of inline[1].split(',')) {
+        const tag = value.trim().replace(/^['"]|['"]$/g, '').replace(/^#/, '')
+        if (tag !== '') tags.add(tag)
+      }
+    } else {
+      const list = /^tags\s*:\s*\n((?:\s*-\s*.+\n?)+)/im.exec(block)
+      if (list !== null) {
+        for (const line of list[1].split('\n')) {
+          const tag = line.replace(/^\s*-\s*/, '').trim().replace(/^['"]|['"]$/g, '').replace(/^#/, '')
+          if (tag !== '') tags.add(tag)
+        }
+      } else {
+        const single = /^tags\s*:\s*([^\n]+)/im.exec(block)
+        if (single !== null) {
+          const tag = single[1].trim().replace(/^['"]|['"]$/g, '').replace(/^#/, '')
+          if (tag !== '') tags.add(tag)
+        }
+      }
+    }
+  }
+  const withoutCode = content.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
+  for (const match of withoutCode.matchAll(/(^|[\s(])#([\p{L}\p{N}_/-]{1,64})/gu)) {
+    const tag = match[2]
+    if (tag !== '' && !/^\d+$/.test(tag)) tags.add(tag)
+  }
+  return [...tags]
+}
+
+export function listTags(settings: Settings): TagInfo[] {
+  const root = vaultRoot(settings)
+  const map = new Map<string, string[]>()
+  let visited = 0
+  const walk = (dir: string, rel: string): void => {
+    if (visited >= MAX_SEARCH_FILES) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_SEARCH_FILES) break
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
+      const childPath = join(dir, entry.name)
+      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(childPath, childRel)
+        continue
+      }
+      if (!entry.isFile() || !isNote(entry.name)) continue
+      visited += 1
+      try {
+        const stats = statSync(childPath)
+        if (stats.size > MAX_FILE_BYTES) continue
+        for (const tag of extractTags(readFileSync(childPath, 'utf8'))) {
+          const paths = map.get(tag) ?? []
+          paths.push(childRel)
+          map.set(tag, paths)
+        }
+      } catch {
+        // Skip unreadable notes.
+      }
+    }
+  }
+  walk(root, '')
+  return [...map.entries()]
+    .map(([tag, paths]) => ({ tag, count: paths.length, paths: paths.sort() }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag))
+}
+
+export function listBrokenLinks(settings: Settings): BrokenLink[] {
+  const root = vaultRoot(settings)
+  const notes = new Map<string, string[]>()
+  let visited = 0
+  const collect = (dir: string, rel: string): void => {
+    if (visited >= MAX_SEARCH_FILES) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_SEARCH_FILES) break
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
+      const childPath = join(dir, entry.name)
+      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        collect(childPath, childRel)
+        continue
+      }
+      if (!entry.isFile() || !isNote(entry.name)) continue
+      visited += 1
+      try {
+        const stats = statSync(childPath)
+        if (stats.size > MAX_FILE_BYTES) continue
+        notes.set(childRel, readFileSync(childPath, 'utf8').split('\n'))
+      } catch {
+        // Skip an unreadable note.
+      }
+    }
+  }
+  collect(root, '')
+  const paths = new Set(notes.keys())
+  const titles = new Set([...paths].map(path => basename(path).replace(/\.(md|markdown)$/i, '')))
+  const exists = (target: string): boolean => {
+    const clean = target.split('#')[0]?.split('|')[0]?.trim() ?? ''
+    if (clean === '') return true
+    const wanted = /\.(md|markdown)$/i.test(clean) ? clean : `${clean}.md`
+    if (paths.has(wanted)) return true
+    return titles.has(basename(wanted).replace(/\.(md|markdown)$/i, ''))
+  }
+  const broken: BrokenLink[] = []
+  for (const [from, lines] of notes) {
+    let inFence = false
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence) continue
+      for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+        if (!exists(match[1])) broken.push({ from, target: match[1], line: index + 1, kind: 'wiki' })
+      }
+      for (const match of line.matchAll(/(!?)\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)/g)) {
+        if (match[1] === '!') continue
+        const href = match[3].replace(/^<|>$/g, '')
+        if (!/\.(md|markdown)(?:#.*)?$/i.test(href)) continue
+        const target = normalizeLinkPath(from, href)
+        if (target !== '' && !paths.has(target)) broken.push({ from, target: href, line: index + 1, kind: 'markdown' })
+      }
+    }
+  }
+  return broken.slice(0, 200)
+}
+
+export function listOrphans(settings: Settings): OrphanNote[] {
+  const root = vaultRoot(settings)
+  const notes = new Map<string, string>()
+  const byTitle = new Map<string, string>()
+  let visited = 0
+  const walk = (dir: string, rel: string): void => {
+    if (visited >= MAX_SEARCH_FILES) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_SEARCH_FILES) break
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
+      const childPath = join(dir, entry.name)
+      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(childPath, childRel)
+        continue
+      }
+      if (!entry.isFile() || !isNote(entry.name)) continue
+      visited += 1
+      try {
+        const stats = statSync(childPath)
+        if (stats.size > MAX_FILE_BYTES) continue
+        notes.set(childRel, readFileSync(childPath, 'utf8'))
+        byTitle.set(basename(childRel).replace(/\.(md|markdown)$/i, ''), childRel)
+      } catch {
+        // Skip unreadable notes.
+      }
+    }
+  }
+  walk(root, '')
+  const resolveWiki = (raw: string): string => {
+    const clean = raw.split('|')[0]?.split('#')[0]?.trim() ?? ''
+    if (clean === '') return ''
+    if (notes.has(clean)) return clean
+    const wanted = /\.(md|markdown)$/i.test(clean) ? clean : `${clean}.md`
+    if (notes.has(wanted)) return wanted
+    return byTitle.get(basename(wanted).replace(/\.(md|markdown)$/i, '')) ?? ''
+  }
+  const linked = new Set<string>()
+  for (const [from, content] of notes) {
+    const withoutCode = content.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
+    for (const match of withoutCode.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+      const target = resolveWiki(match[1])
+      if (target !== '' && target !== from) linked.add(target)
+    }
+    for (const match of withoutCode.matchAll(/(!?)\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)/g)) {
+      if (match[1] === '!') continue
+      const href = match[3].replace(/^<|>$/g, '')
+      if (!/\.(md|markdown)(?:#.*)?$/i.test(href)) continue
+      const target = normalizeLinkPath(from, href)
+      if (target !== '' && target !== from && notes.has(target)) linked.add(target)
+    }
+  }
+  return [...notes.keys()]
+    .filter(path => !linked.has(path))
+    .map(path => ({ path, title: basename(path).replace(/\.(md|markdown)$/i, '') }))
+    .sort((left, right) => left.path.localeCompare(right.path))
+}
+
+export function getBacklinks(settings: Settings, targetPath: string): Backlink[] {
+  const root = vaultRoot(settings)
+  const target = assertRelative(targetPath)
+  const results: Backlink[] = []
+  let visited = 0
+  const walk = (dir: string, rel: string): void => {
+    if (visited >= MAX_SEARCH_FILES) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_SEARCH_FILES) break
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
+      const childPath = join(dir, entry.name)
+      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(childPath, childRel)
+        continue
+      }
+      if (!entry.isFile() || !isNote(entry.name)) continue
+      visited += 1
+      if (childRel === target) continue
+      try {
+        const stats = statSync(childPath)
+        if (stats.size > MAX_FILE_BYTES) continue
+        const content = readFileSync(childPath, 'utf8')
+        const wiki = /\[\[([^\]]+)\]\]/g
+        const markdown = /\[[^\]]*\]\((<[^>]+>|[^)\s]+)\)/g
+        let found: number | undefined
+        let match: RegExpExecArray | null
+        while ((match = wiki.exec(content)) !== null) {
+          if (linkMatches(childRel, match[1], target, true)) {
+            found = match.index
+            break
+          }
+        }
+        if (found === undefined) {
+          while ((match = markdown.exec(content)) !== null) {
+            if (linkMatches(childRel, match[1], target, false)) {
+              found = match.index
+              break
+            }
+          }
+        }
+        if (found === undefined) continue
+        const lineStart = content.lastIndexOf('\n', found - 1) + 1
+        const lineEnd = content.indexOf('\n', found)
+        const excerpt = content.slice(lineStart, lineEnd === -1 ? content.length : lineEnd).trim().slice(0, 220)
+        results.push({ path: childRel, title: basename(childRel).replace(/\.(md|markdown)$/i, ''), excerpt })
+      } catch {
+        // One unreadable note must not stop the scan.
+      }
+    }
+  }
+  walk(root, '')
+  return results.sort((left, right) => left.path.localeCompare(right.path)).slice(0, 50)
 }
 
 function searchVault(settings: Settings, query: string): SearchHit[] {
@@ -468,6 +1000,20 @@ function searchVault(settings: Settings, query: string): SearchHit[] {
   return hits.sort((left, right) => right.matches - left.matches || left.title.localeCompare(right.title)).slice(0, 50)
 }
 
+function appendClientError(body: Record<string, unknown>): void {
+  const line = JSON.stringify({
+    at: new Date().toISOString(),
+    message: text(body.message).slice(0, 4000),
+    stack: text(body.stack).slice(0, 8000),
+    source: text(body.source).slice(0, 1000),
+  })
+  try {
+    writeFileSync(clientErrorPath, `${line}\n`, { encoding: 'utf8', flag: 'a', mode: 0o600 })
+  } catch {
+    // Diagnostics must never break the request path.
+  }
+}
+
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body)
   response.writeHead(status, {
@@ -478,13 +1024,13 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(payload)
 }
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(request: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
-    if (size > MAX_BODY_BYTES) throw new Error('Request body is too large')
+    if (size > limit) throw new Error('Request body is too large')
     chunks.push(buffer)
   }
   if (size === 0) return {}
@@ -536,6 +1082,7 @@ export function apply(ctx: PluginScope): void {
       name: settings.vault === '' ? '' : basename(settings.vault),
       tree,
       settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate },
+      recentVaults: settings.recentVaults,
       error,
     }
   }
@@ -558,9 +1105,13 @@ export function apply(ctx: PluginScope): void {
       case 'mkdir':
         return createFolder(settings, text(body.path))
       case 'rename':
-        return renameEntry(settings, text(body.from), text(body.to))
+        return renameEntry(settings, text(body.from), text(body.to), body.updateLinks === true)
       case 'delete':
         return moveToTrash(settings, text(body.path))
+      case 'trashRestore':
+        return restoreTrash(settings, text(body.trash))
+      case 'trashDelete':
+        return purgeTrash(settings, text(body.trash))
       case 'setVault': {
         const next = text(body.path)
         if (next === '') throw new Error('Choose a folder')
@@ -568,15 +1119,18 @@ export function apply(ctx: PluginScope): void {
         if (!statSync(real).isDirectory()) throw new Error('Choose a folder, not a file')
         searchCache.clear()
         searchCacheBytes = 0
-        updateSettings({ vault: real })
-        return { vault: real }
+        const recentVaults = [real, ...(settings.vault === '' ? [] : [settings.vault]), ...settings.recentVaults]
+          .filter((entry, index, list) => entry !== '' && list.indexOf(entry) === index)
+          .slice(0, 8)
+        updateSettings({ vault: real, recentVaults })
+        return { vault: real, recentVaults }
       }
       case 'updateSettings':
         updateSettings({
           dailyDir: text(body.dailyDir) || settings.dailyDir,
           dailyTemplate: typeof body.dailyTemplate === 'string' ? body.dailyTemplate : settings.dailyTemplate,
         })
-        return { settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate } }
+        return { settings: { dailyDir: settings.dailyDir, dailyTemplate: settings.dailyTemplate }, recentVaults: settings.recentVaults }
       default:
         throw new Error('Unknown action')
     }
@@ -637,6 +1191,87 @@ export function apply(ctx: PluginScope): void {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: '/dsh-kb/orphans',
+    handler: (request, response) => {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      try {
+        sendJson(response, 200, { notes: listOrphans(settings) })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: orphan route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/links/broken',
+    handler: (request, response) => {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      try {
+        sendJson(response, 200, { links: listBrokenLinks(settings) })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: broken link route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/tags',
+    handler: (request, response) => {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      try {
+        sendJson(response, 200, { tags: listTags(settings) })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: tags route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/trash',
+    handler: (request, response) => {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      try {
+        sendJson(response, 200, { entries: listTrash(settings) })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: trash route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/links',
+    handler: (request, response) => {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      try {
+        const url = new URL(request.url ?? '/', 'http://localhost')
+        sendJson(response, 200, { backlinks: getBacklinks(settings, url.searchParams.get('path') ?? '') })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: links route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: '/dsh-kb/search',
     handler: (request, response) => {
       if (request.method !== 'GET') {
@@ -651,6 +1286,48 @@ export function apply(ctx: PluginScope): void {
       }
     },
   }), 'knowledge base: search route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/upload',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      if (!safeOrigin(request) || request.headers['x-dsh-kb'] !== '1') {
+        sendJson(response, 403, { error: 'Request rejected' })
+        return
+      }
+      try {
+        const body = await readJson(request, MAX_UPLOAD_BYTES)
+        sendJson(response, 200, { ok: true, ...uploadImage(settings, text(body.notePath), text(body.name), text(body.data)) })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: upload route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-kb/client-error',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'Method not allowed' })
+        return
+      }
+      if (!safeOrigin(request) || request.headers['x-dsh-kb'] !== '1') {
+        sendJson(response, 403, { error: 'Request rejected' })
+        return
+      }
+      try {
+        appendClientError(await readJson(request, 64 * 1024))
+        sendJson(response, 200, { ok: true })
+      } catch (error) {
+        sendJson(response, 400, { error: message(error) })
+      }
+    },
+  }), 'knowledge base: client error route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

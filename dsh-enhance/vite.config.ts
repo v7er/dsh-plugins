@@ -13,7 +13,9 @@ function dshClientWrapper(): Plugin {
     generateBundle(_options, bundle) {
       for (const file of Object.values(bundle)) {
         if (file.type !== 'chunk') continue
-        const body = file.code.trimEnd().split('\n').map(line => `    ${line}`).join('\n')
+        // Never re-indent the body: esbuild emits `'\n'` as a two-line template,
+        // and prefixing each line would turn the string into `'\n    '`.
+        const body = file.code.trimEnd()
         file.code = [
           'window.__ModuleLoader__.load({',
           `  id: ${JSON.stringify(pkg.name)},`,

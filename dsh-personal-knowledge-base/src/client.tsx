@@ -1,31 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import {
   ApiError,
   createFolder,
   createNote,
   flattenFiles,
+  getBacklinks,
+  getBrokenLinks,
+  getTrash,
   getNote,
+  getOrphans,
   getState,
+  getTags,
   joinPath,
   localDate,
   noteDir,
   noteTitle,
   overwriteNote,
+  purgeTrash,
   removeEntry,
+  restoreTrash,
   renameEntry,
   saveNote,
   searchNotes,
   setVault,
   updateSettings,
   withExtension,
+  type Backlink,
+  type BrokenLink,
+  type OrphanNote,
   type KbState,
+  type TrashEntry,
   type NoteData,
   type SearchHit,
+  type TagInfo,
   type TreeFile,
 } from './api.ts'
-import { ConfirmDialog, PromptDialog, SettingsDialog } from './dialogs.tsx'
-import { EditorPane, type EditorMode, type OpenTab } from './editor.tsx'
-import { FEATURES, type VaultFeature } from './features.ts'
+import { BacklinksDialog, BrokenLinksDialog, CommandPalette, ConfirmDialog, DailyDialog, OrphansDialog, PromptDialog, SettingsDialog, TagsDialog, TrashDialog, type CommandItem } from './dialogs.tsx'
+import { EditorPane, MilkdownPreview, type EditorMode, type OpenTab } from './editor.tsx'
+import { FEATURES, dailyContentFor, dailyPathFor, type VaultFeature } from './features.ts'
 import { LocaleProvider, translate, type Translate } from './i18n.tsx'
 import { Icon } from './icons.tsx'
 import { VaultTree } from './tree.tsx'
@@ -34,7 +46,7 @@ import { CSS } from './styles.ts'
 const NS = 'dshKnowledgeBase'
 
 const en = {
-  'panel': 'Notes',
+  'panel': 'Knowledge',
   'topbar.newNote': 'New note',
   'topbar.newFolder': 'New folder',
   'topbar.settings': 'Vault settings',
@@ -105,6 +117,26 @@ const en = {
   'editor.root': 'Vault',
   'editor.saving': 'Saving...',
   'editor.retrySave': 'Retry save',
+  'editor.backlinks': 'Links ({count})',
+  'editor.uploading': 'Uploading {count}...',
+  'editor.outline': 'Outline',
+  'editor.find': 'Find in note',
+  'editor.findPlaceholder': 'Find in note',
+  'editor.findCount': '{index} of {total}',
+  'editor.findNext': 'Next match',
+  'editor.findPrevious': 'Previous match',
+  'editor.source': 'Markdown source',
+  'editor.rich': 'Rich editor',
+  'editor.richLoading': 'Starting editor...',
+  'linkPicker.title': 'Insert note link',
+  'linkPicker.description': 'Pick a note to insert a wikilink at the cursor.',
+  'linkPicker.placeholder': 'Search notes',
+  'linkPicker.empty': 'No notes match.',
+  'editor.noHeadings': 'No headings yet.',
+  'toast.uploadFailed': 'Could not add the image: {error}',
+  'editor.crashTitle': 'The editor hit an error.',
+  'editor.crashBody': 'Your note is still on disk. Retry the editor, or reload the panel.',
+  'editor.crashRetry': 'Retry editor',
   'editor.words': '{count} words',
   'editor.cursor': 'Ln {line}, Col {column}',
   'dialog.close': 'Close',
@@ -114,6 +146,7 @@ const en = {
   'settings.title': 'Vault settings',
   'settings.description': 'Notes stay as plain Markdown files in the folder you choose.',
   'settings.save': 'Save settings',
+  'settings.recent': 'Recent vaults',
   'settings.vaultFolder': 'Vault folder',
   'settings.noFolder': 'No folder chosen',
   'settings.chooseFolder': 'Choose folder',
@@ -143,6 +176,9 @@ const en = {
   'toast.noteCreated': 'Note created.',
   'toast.folderCreated': 'Folder created.',
   'toast.renamed': 'Moved.',
+  'toast.renamedLinks': 'Moved and updated {count} notes.',
+  'toast.renameWarning': 'Links may be incomplete: {warning}',
+  'toast.moveIntoSelf': 'A folder cannot move inside itself.',
   'toast.deleted': 'Moved to .dsh-kb-trash.',
   'toast.vaultChanged': 'Vault opened.',
   'toast.settingsSaved': 'Settings saved.',
@@ -160,12 +196,63 @@ const en = {
   'toast.overwriteBackup': 'Overwritten. The other version is at {path}.',
   'feature.diary': 'Today\'s note',
   'feature.diaryHint': 'Open or create today\'s daily note',
+  'palette.title': 'Command palette',
+  'palette.description': 'Jump to a note or run an action.',
+  'palette.placeholder': 'Type a command or note name',
+  'palette.results': 'Commands',
+  'palette.empty': 'Nothing matches.',
+  'palette.actions': 'Actions',
+  'palette.notes': 'Notes',
+  'palette.writeView': 'Write view',
+  'palette.splitView': 'Split view',
+  'palette.previewView': 'Preview view',
+  'links.title': 'Backlinks',
+  'links.description': 'Notes that link to {path}.',
+  'links.empty': 'No note links here yet.',
+  'trash.title': 'Trash',
+  'trash.description': 'Items here stay inside the vault and can be restored.',
+  'trash.loading': 'Reading trash...',
+  'trash.empty': 'Trash is empty.',
+  'trash.restore': 'Restore',
+  'trash.delete': 'Delete forever',
+  'trash.unknownDate': 'Unknown time',
+  'right.description': 'Browse and preview vault notes while you work.',
+  'right.noVault': 'Choose a vault in the main Knowledge panel.',
+  'right.pick': 'Pick a note to preview.',
+  'right.openMain': 'Open in main',
+  'right.openRight': 'Open in right sidebar',
+  'tags.title': 'Tags',
+  'tags.description': 'Tags from frontmatter and inline hashtags.',
+  'tags.loading': 'Reading tags...',
+  'tags.empty': 'No tags yet.',
+  'daily.title': 'Daily note',
+  'daily.description': 'Open or create the note for a day.',
+  'daily.date': 'Date',
+  'daily.open': 'Open note',
+  'daily.other': 'Another day',
+  'daily.archive': 'Daily archive',
+  'broken.title': 'Broken links',
+  'broken.description': 'Wikilinks and note links that point at a missing note.',
+  'broken.loading': 'Checking links...',
+  'broken.empty': 'No broken links.',
+  'orphans.title': 'Orphan notes',
+  'orphans.description': 'Notes with no incoming links.',
+  'orphans.loading': 'Checking notes...',
+  'orphans.empty': 'No orphan notes.',
+  'toast.orphansFailed': 'Could not check orphans: {error}',
+  'toast.brokenFailed': 'Could not check links: {error}',
+  'toast.tagsFailed': 'Could not read tags: {error}',
+  'trash.confirmTitle': 'Delete forever?',
+  'trash.confirmMessage': '"{name}" will be removed from disk. This cannot be undone.',
+  'toast.restored': 'Restored {path}.',
+  'toast.purged': 'Deleted forever.',
+  'toast.trashFailed': 'Could not read trash: {error}',
   'error.retry': 'Try again',
   'error.vault': 'The vault could not be read.',
 }
 
 const zh: Record<keyof typeof en, string> = {
-  'panel': '笔记',
+  'panel': '知识库',
   'topbar.newNote': '新建笔记',
   'topbar.newFolder': '新建文件夹',
   'topbar.settings': '知识库设置',
@@ -236,6 +323,26 @@ const zh: Record<keyof typeof en, string> = {
   'editor.root': '知识库',
   'editor.saving': '正在保存...',
   'editor.retrySave': '重试保存',
+  'editor.backlinks': '链接（{count}）',
+  'editor.uploading': '正在上传 {count} 张...',
+  'editor.outline': '大纲',
+  'editor.find': '在笔记中查找',
+  'editor.findPlaceholder': '在笔记中查找',
+  'editor.findCount': '第 {index} / {total} 个',
+  'editor.findNext': '下一个匹配',
+  'editor.findPrevious': '上一个匹配',
+  'editor.source': 'Markdown 源码',
+  'editor.rich': '富文本编辑器',
+  'editor.richLoading': '正在启动编辑器...',
+  'linkPicker.title': '插入笔记链接',
+  'linkPicker.description': '选择一篇笔记，在光标处插入 wikilink。',
+  'linkPicker.placeholder': '搜索笔记',
+  'linkPicker.empty': '没有匹配的笔记。',
+  'editor.noHeadings': '还没有标题。',
+  'toast.uploadFailed': '无法添加图片：{error}',
+  'editor.crashTitle': '编辑器遇到错误。',
+  'editor.crashBody': '笔记仍在磁盘上。请重试编辑器，或重新载入面板。',
+  'editor.crashRetry': '重试编辑器',
   'editor.words': '{count} 个词',
   'editor.cursor': '第 {line} 行，第 {column} 列',
   'dialog.close': '关闭',
@@ -245,6 +352,7 @@ const zh: Record<keyof typeof en, string> = {
   'settings.title': '知识库设置',
   'settings.description': '笔记以纯 Markdown 文件保存在你选择的文件夹中。',
   'settings.save': '保存设置',
+  'settings.recent': '最近的知识库',
   'settings.vaultFolder': '知识库文件夹',
   'settings.noFolder': '尚未选择文件夹',
   'settings.chooseFolder': '选择文件夹',
@@ -274,6 +382,9 @@ const zh: Record<keyof typeof en, string> = {
   'toast.noteCreated': '笔记已创建。',
   'toast.folderCreated': '文件夹已创建。',
   'toast.renamed': '已移动。',
+  'toast.renamedLinks': '已移动并更新 {count} 篇笔记。',
+  'toast.renameWarning': '链接可能未全部更新：{warning}',
+  'toast.moveIntoSelf': '文件夹不能移动到自身内部。',
   'toast.deleted': '已移到 .dsh-kb-trash。',
   'toast.vaultChanged': '知识库已打开。',
   'toast.settingsSaved': '设置已保存。',
@@ -291,12 +402,92 @@ const zh: Record<keyof typeof en, string> = {
   'toast.overwriteBackup': '已覆盖。另一个版本保存在 {path}。',
   'feature.diary': '今天的笔记',
   'feature.diaryHint': '打开或创建今天的日记',
+  'palette.title': '命令面板',
+  'palette.description': '跳转到笔记，或执行操作。',
+  'palette.placeholder': '输入命令或笔记名称',
+  'palette.results': '命令',
+  'palette.empty': '没有匹配项。',
+  'palette.actions': '操作',
+  'palette.notes': '笔记',
+  'palette.writeView': '编辑视图',
+  'palette.splitView': '分栏视图',
+  'palette.previewView': '预览视图',
+  'links.title': '反向链接',
+  'links.description': '链接到 {path} 的笔记。',
+  'links.empty': '还没有笔记链接到这里。',
+  'trash.title': '回收站',
+  'trash.description': '这里的项目仍保存在知识库内，可以恢复。',
+  'trash.loading': '正在读取回收站...',
+  'trash.empty': '回收站为空。',
+  'trash.restore': '恢复',
+  'trash.delete': '永久删除',
+  'trash.unknownDate': '未知时间',
+  'right.description': '在工作时浏览并预览知识库笔记。',
+  'right.noVault': '请先在主知识库面板中选择文件夹。',
+  'right.pick': '选择一篇笔记进行预览。',
+  'right.openMain': '在主面板打开',
+  'right.openRight': '在右侧栏打开',
+  'tags.title': '标签',
+  'tags.description': '来自 frontmatter 和正文 #标签。',
+  'tags.loading': '正在读取标签...',
+  'tags.empty': '还没有标签。',
+  'daily.title': '日记',
+  'daily.description': '打开或创建某一天的笔记。',
+  'daily.date': '日期',
+  'daily.open': '打开笔记',
+  'daily.other': '其他日期',
+  'daily.archive': '日记归档',
+  'broken.title': '失效链接',
+  'broken.description': '指向不存在笔记的 wikilink 和笔记链接。',
+  'broken.loading': '正在检查链接...',
+  'broken.empty': '没有失效链接。',
+  'orphans.title': '孤立笔记',
+  'orphans.description': '没有任何入链的笔记。',
+  'orphans.loading': '正在检查笔记...',
+  'orphans.empty': '没有孤立笔记。',
+  'toast.orphansFailed': '无法检查孤立笔记：{error}',
+  'toast.brokenFailed': '无法检查链接：{error}',
+  'toast.tagsFailed': '无法读取标签：{error}',
+  'trash.confirmTitle': '永久删除？',
+  'trash.confirmMessage': '“{name}”将从磁盘移除。此操作无法撤销。',
+  'toast.restored': '已恢复 {path}。',
+  'toast.purged': '已永久删除。',
+  'toast.trashFailed': '无法读取回收站：{error}',
   'error.retry': '重试',
   'error.vault': '无法读取知识库。',
 }
 
 interface SlotProps {
   t: (key: string) => string
+}
+
+interface RightTabGuideEntry {
+  id: string
+  title: () => string
+  description?: () => string
+  icon?: (props: { size?: number }) => ReactNode
+}
+
+interface RightTabDefinition {
+  id: string
+  kind: string
+  priority?: 'extension' | 'builtin' | 'fallback'
+  multiple?: boolean
+  keepMounted?: boolean
+  title: (address: string) => string
+  guide?: RightTabGuideEntry[]
+}
+
+interface RightTabScope {
+  sidebarRightTabs: {
+    register(definition: RightTabDefinition): () => void
+  }
+}
+
+interface SidebarRightScope {
+  sidebarRight: {
+    openTab(kind: string, options?: Record<string, unknown>): void
+  }
 }
 
 interface PluginScope {
@@ -311,6 +502,10 @@ interface PluginScope {
   uiWorkspace: {
     pickDirectory(): Promise<string | null | undefined>
   }
+  layout: {
+    selectPanel(id: string): void
+  }
+  inject<T>(services: string[], callback: (scope: T) => void): void
   effect(fn: () => () => void, label?: string): void
 }
 
@@ -370,6 +565,139 @@ function firstFreeNote(files: TreeFile[], dir: string): string {
     if (!used.has(path)) return path
     index += 1
   }
+}
+
+
+function RightKnowledge({ t, onOpenMain }: { t: Translate; onOpenMain: (path: string) => void }): ReactNode {
+  const [state, setState] = useState<KbState | null>(null)
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState('')
+  const [note, setNote] = useState<NoteData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const load = useCallback((): (() => void) => {
+    let live = true
+    setLoading(true)
+    setError('')
+    getState()
+      .then(next => { if (live) setState(next) })
+      .catch(failure => { if (live) setError(errorText(failure)) })
+      .finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [])
+
+  useEffect(() => load(), [load])
+  useEffect(() => {
+    const onFocus = (): void => { load() }
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('dsh-kb:vault-changed', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('dsh-kb:vault-changed', onFocus)
+    }
+  }, [load])
+
+  const files = useMemo(() => flattenFiles(state?.tree ?? []), [state?.tree])
+  useEffect(() => {
+    if (active === '') { setNote(null); return }
+    let live = true
+    setNote(null)
+    getNote(active)
+      .then(found => { if (live) setNote(found) })
+      .catch(failure => { if (live) setError(errorText(failure)) })
+    return () => { live = false }
+  }, [active])
+
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = files.filter(file => needle === '' || file.path.toLocaleLowerCase().includes(needle)).slice(0, 80)
+  const rightResolveAsset = useMemo(() => (source: string): string => {
+    if (/^(https?:|data:)/i.test(source) || note === null) return source
+    const path = resolveRelative(note.path, source)
+    return path === '' ? source : `/dsh-kb/asset?path=${encodeURIComponent(path)}`
+  }, [note?.path])
+
+  const openRight = (path: string): void => { setActive(path) }
+  const openWiki = (target: string): void => {
+    if (note === null) return
+    const clean = target.split('|')[0]?.split('#')[0]?.trim() ?? ''
+    const wanted = withExtension(clean.replace(/^\/+/, ''))
+    const found = files.find(file => file.path === wanted)
+      ?? files.find(file => file.path.endsWith(`/${wanted}`))
+      ?? files.find(file => noteTitle(file.path) === noteTitle(wanted))
+    if (found !== undefined) openRight(found.path)
+  }
+  const openNote = (href: string): void => {
+    if (note === null) return
+    const path = resolveRelative(note.path, href)
+    if (files.some(file => file.path === path)) openRight(path)
+  }
+
+  return (
+    <div className="kb-right">
+      <div className="kb-right-head">
+        <div className="kb-search">
+          <span className="kb-search-icon"><Icon name="search" size={14} /></span>
+          <input
+            className="kb-search-input"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder={t('sidebar.searchPlaceholder')}
+            aria-label={t('sidebar.search')}
+          />
+        </div>
+        <button type="button" className="kb-icon-button" aria-label={t('sidebar.refresh')} title={t('sidebar.refresh')} onClick={() => { load() }}>
+          <Icon name="refresh" />
+        </button>
+      </div>
+      {loading ? <div className="kb-right-empty">{t('loading.vault')}</div> : error !== '' ? (
+        <div className="kb-right-empty" role="alert">{t('toast.openFailed', { error })}</div>
+      ) : state === null || !state.configured ? (
+        <div className="kb-right-empty">{t('right.noVault')}</div>
+      ) : (
+        <>
+          <div className="kb-right-list" role="listbox" aria-label={t('panel')}>
+            {matches.length === 0 ? <div className="kb-right-empty">{t('search.noResults')}</div> : matches.map(file => (
+              <button
+                key={file.path}
+                type="button"
+                role="option"
+                aria-selected={file.path === active}
+                className={file.path === active ? 'kb-right-note kb-right-note-active' : 'kb-right-note'}
+                onClick={() => openRight(file.path)}
+              >
+                <Icon name="file-text" size={14} />
+                <span>{noteTitle(file.path)}</span>
+                <small>{file.path}</small>
+              </button>
+            ))}
+          </div>
+          <div className="kb-right-doc">
+            {note === null ? (
+              <div className="kb-right-empty">{t('right.pick')}</div>
+            ) : (
+              <>
+                <div className="kb-right-doc-head">
+                  <span>{noteTitle(note.path)}</span>
+                  <button type="button" className="kb-button kb-button-sm" onClick={() => onOpenMain(note.path)}>
+                    {t('right.openMain')}
+                  </button>
+                </div>
+                <MilkdownPreview
+                  key={note.path}
+                  markdown={note.content}
+                  notePath={note.path}
+                  resolveAsset={rightResolveAsset}
+                  onOpenWikilink={openWiki}
+                  onOpenNoteLink={openNote}
+                />
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
 function Welcome({
@@ -450,11 +778,44 @@ function Welcome({
   )
 }
 
+class EditorBoundary extends Component<{ t: Translate; children: ReactNode }, { error: string }> {
+  state = { error: '' }
+
+  static getDerivedStateFromError(error: unknown): { error: string } {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('knowledge base editor failed', error, info.componentStack)
+  }
+
+  render(): ReactNode {
+    if (this.state.error === '') return this.props.children
+    return (
+      <div className="kb-editor kb-editor-crash" role="alert">
+        <div className="kb-welcome-inner">
+          <span className="kb-welcome-mark"><Icon name="alert-triangle" size={20} /></span>
+          <h2 className="kb-welcome-title">{this.props.t('editor.crashTitle')}</h2>
+          <p className="kb-welcome-copy">{this.props.t('editor.crashBody')}</p>
+          <p className="kb-welcome-hint">{this.state.error}</p>
+          <button type="button" className="kb-button kb-button-primary" onClick={() => this.setState({ error: '' })}>
+            {this.props.t('editor.crashRetry')}
+          </button>
+        </div>
+      </div>
+    )
+  }
+}
+
 function SidebarIcon({ size = 16 }: { size?: number }): ReactNode {
   return <Icon name="notebook" size={size} />
 }
 
-function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () => Promise<string | null | undefined> }): ReactNode {
+function KnowledgeGlyph({ size = 26 }: { size?: number }): ReactNode {
+  return <Icon name="notebook" size={size} />
+}
+
+function KnowledgeBase({ t, pickDirectory, openRightPanel }: { t: Translate; pickDirectory: () => Promise<string | null | undefined>; openRightPanel: () => void }): ReactNode {
   const [state, setState] = useState<KbState | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -470,6 +831,27 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
   })
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [linksOpen, setLinksOpen] = useState(false)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([])
+  const [trashLoading, setTrashLoading] = useState(false)
+  const [trashError, setTrashError] = useState('')
+  const [trashConfirm, setTrashConfirm] = useState<TrashEntry | null>(null)
+  const [tagsOpen, setTagsOpen] = useState(false)
+  const [tags, setTags] = useState<TagInfo[]>([])
+  const [tagsLoading, setTagsLoading] = useState(false)
+  const [tagsError, setTagsError] = useState('')
+  const [dailyOpen, setDailyOpen] = useState(false)
+  const [brokenOpen, setBrokenOpen] = useState(false)
+  const [brokenLinks, setBrokenLinks] = useState<BrokenLink[]>([])
+  const [brokenLoading, setBrokenLoading] = useState(false)
+  const [brokenError, setBrokenError] = useState('')
+  const [orphansOpen, setOrphansOpen] = useState(false)
+  const [orphans, setOrphans] = useState<OrphanNote[]>([])
+  const [orphansLoading, setOrphansLoading] = useState(false)
+  const [orphansError, setOrphansError] = useState('')
+  const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const [searching, setSearching] = useState(false)
@@ -542,10 +924,77 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
   }, [state])
 
   useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (!tabsRef.current.some(tab => tab.content !== tab.savedContent || tab.conflict !== null)) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
+  useEffect(() => {
     const onFocus = (): void => { void refresh(true) }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [refresh])
+
+  useEffect(() => {
+    if (state === null || !state.configured || state.vault === '') return
+    let cancelled = false
+    const key = `dsh-kb:open:${state.vault}`
+    let saved: { paths?: unknown; active?: unknown } = {}
+    try {
+      saved = JSON.parse(window.localStorage.getItem(key) ?? '{}') as { paths?: unknown; active?: unknown }
+    } catch {
+      return
+    }
+    const paths = Array.isArray(saved.paths)
+      ? saved.paths.filter((value): value is string => typeof value === 'string').slice(0, 8)
+      : []
+    if (paths.length === 0) return
+    void (async () => {
+      const notes: NoteData[] = []
+      for (const path of paths) {
+        try {
+          notes.push(await getNote(path))
+        } catch {
+          // A note removed since the last session is simply not restored.
+        }
+      }
+      if (cancelled || notes.length === 0) return
+      setTabs(previous => {
+        const existing = new Set(previous.map(tab => tab.path))
+        return [...previous, ...notes.filter(note => !existing.has(note.path)).map(toTab)]
+      })
+      if (activeRef.current === '') {
+        const wanted = typeof saved.active === 'string' && notes.some(note => note.path === saved.active)
+          ? saved.active
+          : notes[notes.length - 1].path
+        setActivePath(wanted)
+        setCollapsed(previous => {
+          const next = new Set(previous)
+          const parts = wanted.split('/')
+          for (let index = 1; index < parts.length; index += 1) next.delete(parts.slice(0, index).join('/'))
+          return next
+        })
+      }
+    })()
+    return () => { cancelled = true }
+  }, [state?.configured, state?.vault])
+
+  useEffect(() => {
+    if (state === null || !state.configured || state.vault === '') return
+    if (tabs.length === 0 && activePath === '') return
+    try {
+      window.localStorage.setItem(`dsh-kb:open:${state.vault}`, JSON.stringify({
+        paths: tabs.map(tab => tab.path),
+        active: activePath,
+      }))
+    } catch {
+      // Storage can be unavailable; the session still works.
+    }
+  }, [activePath, state?.configured, state?.vault, tabs])
 
   useEffect(() => {
     const text = query.trim()
@@ -598,6 +1047,19 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
       // Storage can be unavailable; the choice still works for this session.
     }
   }, [mode])
+
+
+  useEffect(() => {
+    if (active === null) {
+      setBacklinks([])
+      return
+    }
+    const controller = new AbortController()
+    getBacklinks(active.path, controller.signal)
+      .then(found => setBacklinks(found))
+      .catch(() => setBacklinks([]))
+    return () => controller.abort()
+  }, [active?.path])
 
   const patchTab = useCallback((path: string, patch: Partial<OpenTab>) => {
     setTabs(previous => previous.map(tab => tab.path === path ? { ...tab, ...patch } : tab))
@@ -664,6 +1126,29 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
     }
   }, [addLoadedTab, expandAncestors, notify, t])
 
+  useEffect(() => {
+    const consume = (path: string | null | undefined): void => {
+      if (typeof path !== 'string' || path === '') return
+      void openPath(path)
+    }
+    const onOpen = (event: Event): void => {
+      const detail = (event as CustomEvent<{ path?: string }>).detail
+      try {
+        window.localStorage.removeItem('dsh-kb:pending-open')
+      } catch {
+        // Storage can be unavailable.
+      }
+      consume(detail?.path)
+    }
+    window.addEventListener('dsh-kb:open', onOpen)
+    try {
+      consume(window.localStorage.getItem('dsh-kb:pending-open'))
+    } catch {
+      // Storage can be unavailable.
+    }
+    return () => window.removeEventListener('dsh-kb:open', onOpen)
+  }, [openPath])
+
   const saveTab = useCallback(async (path: string): Promise<boolean> => {
     const tab = tabsRef.current.find(candidate => candidate.path === path)
     if (tab === undefined || tab.loading || tab.conflict !== null) return false
@@ -708,6 +1193,11 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
       const mod = event.metaKey || event.ctrlKey
       if (mod && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        if (stateRef.current !== null) setPaletteOpen(true)
+        return
+      }
+      if (mod && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
         setSidebarOpen(true)
         window.requestAnimationFrame(() => searchInput.current?.focus())
         return
@@ -724,7 +1214,7 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
   useEffect(() => {
     if (active === null || active.loading || active.saving || active.conflict !== null || active.error !== '') return
     if (active.content === active.savedContent) return
-    const timer = setTimeout(() => { void saveTab(active.path) }, 700)
+    const timer = setTimeout(() => { void saveTab(active.path) }, 400)
     return () => clearTimeout(timer)
   }, [active, saveTab])
 
@@ -734,6 +1224,7 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
     previousActive.current = activePath
     if (previous !== '' && previous !== activePath) void saveTab(previous)
   }, [activePath, saveTab])
+
 
   const retargetTabs = useCallback((from: string, to: string, isDir: boolean) => {
     setTabs(previous => previous.map(tab => {
@@ -745,6 +1236,25 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
       return replacePrefix(current, from, to)
     })
   }, [])
+
+  const moveEntry = useCallback(async (from: string, toDir: string, isDir: boolean) => {
+    if (isDir && isSameOrChild(toDir, from)) {
+      notify(t('toast.moveIntoSelf'), true)
+      return
+    }
+    const name = from.split('/').pop() ?? ''
+    const target = joinPath(toDir, name)
+    if (name === '' || target === from) return
+    try {
+      const result = await renameEntry(from, target, !isDir)
+      retargetTabs(from, result.path, isDir)
+      void refresh(true)
+      notify(result.updated > 0 ? t('toast.renamedLinks', { count: result.updated }) : t('toast.renamed'))
+      if (result.warning !== '') notify(t('toast.renameWarning', { warning: result.warning }), true)
+    } catch (error) {
+      notify(t('toast.renameFailed', { error: errorText(error) }), true)
+    }
+  }, [notify, refresh, retargetTabs, t])
 
   const closeTab = useCallback(async (path: string) => {
     const tab = tabsRef.current.find(candidate => candidate.path === path)
@@ -817,25 +1327,25 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
     })
   }, [openOrCreate, t])
 
-  const chooseFolder = useCallback(async () => {
+  const switchVault = useCallback(async (path: string) => {
+    if (path === '' || path === stateRef.current?.vault) return
     setVaultBusy(true)
     setSettingsError('')
     try {
-      const chosen = await pickDirectory()
-      if (chosen === null || chosen === undefined || chosen === '') return
       for (const tab of tabsRef.current) {
         if (tab.conflict !== null) throw new Error(t('toast.conflict'))
         if (tab.content === tab.savedContent) continue
         const saved = await saveTab(tab.path)
         if (!saved) throw new Error(t('toast.closeSaveFailed'))
       }
-      await setVault(chosen)
+      await setVault(path)
       const next = await getState()
       setState(next)
       lastVault.current = next.vault
       setTabs([])
       setActivePath('')
       setCollapsed(new Set())
+      window.dispatchEvent(new CustomEvent('dsh-kb:vault-changed'))
       notify(t('toast.vaultChanged'))
     } catch (error) {
       const message = t('toast.vaultFailed', { error: errorText(error) })
@@ -844,7 +1354,20 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
     } finally {
       setVaultBusy(false)
     }
-  }, [notify, pickDirectory, saveTab, t])
+  }, [notify, saveTab, t])
+
+  const chooseFolder = useCallback(async () => {
+    setSettingsError('')
+    try {
+      const chosen = await pickDirectory()
+      if (chosen === null || chosen === undefined || chosen === '') return
+      await switchVault(chosen)
+    } catch (error) {
+      const message = t('toast.vaultFailed', { error: errorText(error) })
+      setSettingsError(message)
+      notify(message, true)
+    }
+  }, [notify, pickDirectory, switchVault, t])
 
   const submitPrompt = useCallback(async (value: string) => {
     if (prompt === null) return
@@ -869,11 +1392,12 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
         notify(t('toast.folderCreated'))
       } else if (prompt.kind === 'rename' && prompt.from !== undefined) {
         const target = prompt.isDir === true ? value : withExtension(value)
-        const result = await renameEntry(prompt.from, target)
+        const result = await renameEntry(prompt.from, target, prompt.isDir !== true)
         retargetTabs(prompt.from, result.path, prompt.isDir === true)
         setPrompt(null)
         void refresh(true)
-        notify(t('toast.renamed'))
+        notify(result.updated > 0 ? t('toast.renamedLinks', { count: result.updated }) : t('toast.renamed'))
+        if (result.warning !== '') notify(t('toast.renameWarning', { warning: result.warning }), true)
       }
     } catch (error) {
       const key = prompt.kind === 'rename' ? 'toast.renameFailed' : 'toast.createFailed'
@@ -1002,6 +1526,192 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
         ? t('prompt.createNote')
         : t('prompt.createFolder')
 
+
+
+  const loadTrash = useCallback(async () => {
+    setTrashLoading(true)
+    setTrashError('')
+    try {
+      setTrashEntries(await getTrash())
+    } catch (error) {
+      setTrashError(t('toast.trashFailed', { error: errorText(error) }))
+    } finally {
+      setTrashLoading(false)
+    }
+  }, [t])
+
+  const openTrash = useCallback(() => {
+    setTrashOpen(true)
+    void loadTrash()
+  }, [loadTrash])
+
+  const restoreEntry = useCallback(async (entry: TrashEntry) => {
+    try {
+      const result = await restoreTrash(entry.trash)
+      await loadTrash()
+      void refresh(true)
+      notify(t('toast.restored', { path: result.path }))
+    } catch (error) {
+      notify(t('toast.deleteFailed', { error: errorText(error) }), true)
+    }
+  }, [loadTrash, notify, refresh, t])
+
+  const purgeEntry = useCallback(async (entry: TrashEntry) => {
+    try {
+      await purgeTrash(entry.trash)
+      setTrashConfirm(null)
+      await loadTrash()
+      notify(t('toast.purged'))
+    } catch (error) {
+      notify(t('toast.deleteFailed', { error: errorText(error) }), true)
+    }
+  }, [loadTrash, notify, t])
+
+
+  const openTags = useCallback(() => {
+    setTagsOpen(true)
+    setTagsLoading(true)
+    setTagsError('')
+    getTags()
+      .then(found => setTags(found))
+      .catch(error => setTagsError(t('toast.tagsFailed', { error: errorText(error) })))
+      .finally(() => setTagsLoading(false))
+  }, [t])
+
+
+  const openDaily = useCallback(async (date: string) => {
+    if (stateRef.current === null || date === '') return
+    setDailyOpen(false)
+    await openOrCreate(dailyPathFor(stateRef.current.settings, date), dailyContentFor(stateRef.current.settings, date))
+  }, [openOrCreate])
+
+
+  const openBrokenLinks = useCallback(() => {
+    setBrokenOpen(true)
+    setBrokenLoading(true)
+    setBrokenError('')
+    getBrokenLinks()
+      .then(found => setBrokenLinks(found))
+      .catch(error => setBrokenError(t('toast.brokenFailed', { error: errorText(error) })))
+      .finally(() => setBrokenLoading(false))
+  }, [t])
+
+
+  const openOrphans = useCallback(() => {
+    setOrphansOpen(true)
+    setOrphansLoading(true)
+    setOrphansError('')
+    getOrphans()
+      .then(found => setOrphans(found))
+      .catch(error => setOrphansError(t('toast.orphansFailed', { error: errorText(error) })))
+      .finally(() => setOrphansLoading(false))
+  }, [t])
+
+  const paletteItems = useMemo<CommandItem[]>(() => {
+    const actions: CommandItem[] = [
+      {
+        id: 'action-new-note',
+        title: t('topbar.newNote'),
+        group: t('palette.actions'),
+        icon: 'plus',
+        run: () => { setPaletteOpen(false); newNote() },
+      },
+      {
+        id: 'action-new-folder',
+        title: t('topbar.newFolder'),
+        group: t('palette.actions'),
+        icon: 'folder',
+        run: () => { setPaletteOpen(false); newFolder() },
+      },
+      ...FEATURES.map(feature => ({
+        id: `action-${feature.id}`,
+        title: t(feature.labelKey),
+        group: t('palette.actions'),
+        icon: feature.icon,
+        run: () => { setPaletteOpen(false); runFeature(feature) },
+      })),
+      {
+        id: 'action-write',
+        title: t('palette.writeView'),
+        group: t('palette.actions'),
+        icon: 'edit',
+        run: () => { setPaletteOpen(false); setMode('write') },
+      },
+      {
+        id: 'action-split',
+        title: t('palette.splitView'),
+        group: t('palette.actions'),
+        icon: 'columns-3',
+        run: () => { setPaletteOpen(false); setMode('split') },
+      },
+      {
+        id: 'action-preview',
+        title: t('palette.previewView'),
+        group: t('palette.actions'),
+        icon: 'eye',
+        run: () => { setPaletteOpen(false); setMode('preview') },
+      },
+      {
+        id: 'action-daily',
+        title: t('daily.archive'),
+        group: t('palette.actions'),
+        icon: 'calendar',
+        run: () => { setPaletteOpen(false); setDailyOpen(true) },
+      },
+      {
+        id: 'action-broken',
+        title: t('broken.title'),
+        group: t('palette.actions'),
+        icon: 'alert-triangle',
+        run: () => { setPaletteOpen(false); openBrokenLinks() },
+      },
+      {
+        id: 'action-orphans',
+        title: t('orphans.title'),
+        group: t('palette.actions'),
+        icon: 'file-text',
+        run: () => { setPaletteOpen(false); openOrphans() },
+      },
+      {
+        id: 'action-tags',
+        title: t('tags.title'),
+        group: t('palette.actions'),
+        icon: 'bookmark',
+        run: () => { setPaletteOpen(false); openTags() },
+      },
+      {
+        id: 'action-trash',
+        title: t('trash.title'),
+        group: t('palette.actions'),
+        icon: 'trash',
+        run: () => { setPaletteOpen(false); openTrash() },
+      },
+      {
+        id: 'action-settings',
+        title: t('topbar.settings'),
+        group: t('palette.actions'),
+        icon: 'settings',
+        run: () => { setPaletteOpen(false); setSettingsError(''); setSettingsOpen(true) },
+      },
+      {
+        id: 'action-refresh',
+        title: t('sidebar.refresh'),
+        group: t('palette.actions'),
+        icon: 'refresh',
+        run: () => { setPaletteOpen(false); void refresh(true) },
+      },
+    ]
+    const notes: CommandItem[] = files.map(file => ({
+      id: `note-${file.path}`,
+      title: noteTitle(file.path),
+      hint: file.path,
+      group: t('palette.notes'),
+      icon: 'file-text',
+      run: () => { setPaletteOpen(false); void openPath(file.path) },
+    }))
+    return [...actions, ...notes]
+  }, [files, newFolder, newNote, openBrokenLinks, openOrphans, openPath, openTags, openTrash, refresh, runFeature, t])
+
   const configured = state?.configured === true
   const showSidebar = configured && state !== null
   const searchActive = query.trim() !== ''
@@ -1042,6 +1752,9 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
           <button type="button" className="kb-icon-button" onClick={newFolder} disabled={!configured} title={t('topbar.newFolder')} aria-label={t('topbar.newFolder')}>
             <Icon name="folder" />
           </button>
+          <button type="button" className="kb-icon-button" onClick={openRightPanel} title={t('right.openRight')} aria-label={t('right.openRight')} disabled={!configured}>
+            <Icon name="bookmark" />
+          </button>
           <button type="button" className="kb-icon-button" onClick={() => { setSettingsError(''); setSettingsOpen(true) }} title={t('topbar.settings')} aria-label={t('topbar.settings')} disabled={!configured}>
             <Icon name="settings" />
           </button>
@@ -1081,6 +1794,14 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                     onChange={event => setQuery(event.target.value)}
                     placeholder={t('sidebar.searchPlaceholder')}
                     aria-label={t('sidebar.search')}
+                    onKeyDown={event => {
+                      if (event.key !== 'ArrowDown') return
+                      const first = event.currentTarget.closest('.kb-sidebar')?.querySelector<HTMLElement>('.kb-result')
+                      if (first !== null && first !== undefined) {
+                        event.preventDefault()
+                        first.focus()
+                      }
+                    }}
                   />
                   {query === '' ? null : (
                     <button type="button" className="kb-icon-button kb-search-clear" aria-label={t('search.clear')} onClick={() => setQuery('')}>
@@ -1095,6 +1816,14 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                       <span>{t(feature.labelKey)}</span>
                     </button>
                   ))}
+                  <button type="button" className="kb-quick-row" onClick={openTags}>
+                    <Icon name="bookmark" size={15} />
+                    <span>{t('tags.title')}</span>
+                  </button>
+                  <button type="button" className="kb-quick-row" onClick={() => setDailyOpen(true)}>
+                    <Icon name="calendar" size={15} />
+                    <span>{t('daily.other')}</span>
+                  </button>
                 </div>
               </div>
               <div className="kb-sidebar-section">
@@ -1121,7 +1850,25 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                   ) : hits.length === 0 ? (
                     <div className="kb-search-empty">{t('search.noResults')}</div>
                   ) : (
-                    <div className="kb-results">
+                    <div
+                      className="kb-results"
+                      onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          searchInput.current?.focus()
+                          return
+                        }
+                        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.kb-result'))
+                        if (buttons.length === 0) return
+                        event.preventDefault()
+                        const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+                        const next = event.key === 'ArrowDown'
+                          ? Math.min(buttons.length - 1, current + 1)
+                          : Math.max(0, current - 1)
+                        buttons[next].focus()
+                      }}
+                    >
                       <div className="kb-search-count">{t('search.results', { count: hits.length })}</div>
                       {hits.map(hit => (
                         <button key={hit.path} type="button" className="kb-result" onClick={() => { setQuery(''); void openPath(hit.path) }}>
@@ -1146,11 +1893,15 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                     onOpen={path => { void openPath(path) }}
                     onRename={(path, isDir) => { setPrompt({ kind: 'rename', from: path, isDir }); setPromptError('') }}
                     onDelete={(path, isDir) => setDeleteTarget({ path, isDir })}
+                    onMove={(from, toDir, isDir) => { void moveEntry(from, toDir, isDir) }}
                   />
                 )}
               </div>
               <div className="kb-sidebar-foot">
                 <span className="kb-vault-path" title={state?.vault}>{state?.name}</span>
+                <button type="button" className="kb-icon-button" aria-label={t('trash.title')} title={t('trash.title')} onClick={openTrash}>
+                  <Icon name="trash" />
+                </button>
                 <button type="button" className="kb-icon-button" aria-label={t('sidebar.refresh')} title={t('sidebar.refresh')} onClick={() => { void refresh(true) }}>
                   <Icon name="refresh" />
                 </button>
@@ -1195,7 +1946,7 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                   t={t}
                 />
               ) : active !== null ? (
-                active.loading ? <div className="kb-loading">{t('loading.note')}</div> : <EditorPane
+                active.loading ? <div className="kb-loading">{t('loading.note')}</div> : <EditorBoundary t={t}><EditorPane
                   tab={active}
                   mode={mode}
                   resolveAsset={resolveAsset}
@@ -1236,7 +1987,11 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
                   }}
                   onOpenWikilink={openWikilink}
                   onOpenNoteLink={openNoteLink}
-                />
+                  backlinkCount={backlinks.length}
+                  onOpenBacklinks={() => setLinksOpen(true)}
+                  onUploadError={message => notify(message, true)}
+                  notes={files.map(file => file.path)}
+                /></EditorBoundary>
               ) : (
                 <Welcome
                   configured
@@ -1287,8 +2042,75 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
           busy={settingsBusy || vaultBusy}
           error={settingsError}
           onChooseFolder={() => { void chooseFolder() }}
+          onOpenVault={path => { void switchVault(path) }}
           onSave={(dailyDir, dailyTemplate) => { void saveSettings(dailyDir, dailyTemplate) }}
           onClose={() => { setSettingsOpen(false); setSettingsError('') }}
+        />
+      ) : null}
+
+      {paletteOpen ? <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} /> : null}
+
+      {dailyOpen ? (
+        <DailyDialog initial={localDate()} onOpen={date => { void openDaily(date) }} onClose={() => setDailyOpen(false)} />
+      ) : null}
+
+      {brokenOpen ? (
+        <BrokenLinksDialog
+          links={brokenLinks}
+          loading={brokenLoading}
+          error={brokenError}
+          onOpenNote={path => { void openPath(path) }}
+          onClose={() => setBrokenOpen(false)}
+        />
+      ) : null}
+
+      {orphansOpen ? (
+        <OrphansDialog
+          notes={orphans}
+          loading={orphansLoading}
+          error={orphansError}
+          onOpenNote={path => { void openPath(path) }}
+          onClose={() => setOrphansOpen(false)}
+        />
+      ) : null}
+
+      {tagsOpen ? (
+        <TagsDialog
+          tags={tags}
+          loading={tagsLoading}
+          error={tagsError}
+          onOpenNote={path => { void openPath(path) }}
+          onClose={() => setTagsOpen(false)}
+        />
+      ) : null}
+
+      {trashOpen ? (
+        <TrashDialog
+          entries={trashEntries}
+          loading={trashLoading}
+          error={trashError}
+          onRestore={entry => { void restoreEntry(entry) }}
+          onDelete={entry => setTrashConfirm(entry)}
+          onClose={() => setTrashOpen(false)}
+        />
+      ) : null}
+
+      {trashConfirm === null ? null : (
+        <ConfirmDialog
+          title={t('trash.confirmTitle')}
+          message={t('trash.confirmMessage', { name: trashConfirm.original === '' ? trashConfirm.trash : trashConfirm.original })}
+          confirmLabel={t('trash.delete')}
+          onClose={() => setTrashConfirm(null)}
+          onConfirm={() => { void purgeEntry(trashConfirm) }}
+        />
+      )}
+
+      {linksOpen && active !== null ? (
+        <BacklinksDialog
+          path={active.path}
+          backlinks={backlinks}
+          onOpen={path => { setLinksOpen(false); void openPath(path) }}
+          onClose={() => setLinksOpen(false)}
         />
       ) : null}
 
@@ -1302,8 +2124,36 @@ function KnowledgeBase({ t, pickDirectory }: { t: Translate; pickDirectory: () =
   )
 }
 
+export const inject = ['slots', 'locale', 'uiWorkspace', 'layout']
+
 export function apply(ctx: PluginScope): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'knowledge base: locales')
+  ctx.effect(() => {
+    let sent = 0
+    const report = (message: string, stack: string, source: string): void => {
+      if (sent >= 10) return
+      sent += 1
+      void fetch('/dsh-kb/client-error', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-dsh-kb': '1' },
+        body: JSON.stringify({ message, stack, source }),
+      }).catch(() => {})
+    }
+    const onError = (event: ErrorEvent): void => {
+      report(event.message, event.error instanceof Error ? (event.error.stack ?? '') : '', event.filename)
+    }
+    const onRejection = (event: PromiseRejectionEvent): void => {
+      const reason = event.reason
+      report(reason instanceof Error ? reason.message : String(reason), reason instanceof Error ? (reason.stack ?? '') : '', 'unhandledrejection')
+    }
+    window.addEventListener('error', onError)
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => {
+      window.removeEventListener('error', onError)
+      window.removeEventListener('unhandledrejection', onRejection)
+    }
+  }, 'knowledge base: client error reporter')
+
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.dshKnowledgeBase = 'styles'
@@ -1311,6 +2161,17 @@ export function apply(ctx: PluginScope): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'knowledge base: styles')
+
+  let openRightPanel: (() => void) | null = null
+  ctx.inject<SidebarRightScope>(['sidebarRight'], (scope: SidebarRightScope) => {
+    openRightPanel = (): void => {
+      try {
+        scope.sidebarRight.openTab('knowledge-base')
+      } catch (error) {
+        console.error('knowledge base: could not open right tab', error)
+      }
+    }
+  })
 
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -1320,7 +2181,11 @@ export function apply(ctx: PluginScope): void {
     const t = useCallback<Translate>((key, replacements) => translate(props.t, key, replacements), [props.t])
     return (
       <LocaleProvider value={t}>
-        <KnowledgeBase t={t} pickDirectory={() => ctx.uiWorkspace.pickDirectory()} />
+        <KnowledgeBase
+          t={t}
+          pickDirectory={() => ctx.uiWorkspace.pickDirectory()}
+          openRightPanel={() => openRightPanel?.()}
+        />
       </LocaleProvider>
     )
   })), 'knowledge base: main view')
@@ -1332,6 +2197,60 @@ export function apply(ctx: PluginScope): void {
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, SidebarIcon)), 'knowledge base: sidebar entry')
+
+  const rightT = ctx.locale.bind(NS)
+  const rightTranslate = (key: string, replacements?: Record<string, string | number>): string => translate(rightT, key, replacements)
+  const openInMain = (path: string): void => {
+    try {
+      window.localStorage.setItem('dsh-kb:pending-open', path)
+    } catch {
+      // The event still carries the path.
+    }
+    try {
+      ctx.layout.selectPanel('knowledge-base')
+    } catch {
+      // The panel may not be available in a reduced layout.
+    }
+    window.dispatchEvent(new CustomEvent('dsh-kb:open', { detail: { path } }))
+  }
+
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab',
+    key: '@local/dsh-personal-knowledge-base/knowledge',
+    locale: NS,
+  }, () => {
+    const t = useCallback<Translate>((key, replacements) => translate(ctx.locale.bind(NS), key, replacements), [])
+    return (
+      <LocaleProvider value={t}>
+        <RightKnowledge t={t} onOpenMain={openInMain} />
+      </LocaleProvider>
+    )
+  })), 'knowledge base: right tab view')
+
+  ctx.inject(['sidebarRightTabs'], (scope: RightTabScope) => {
+    ctx.effect(() => {
+      try {
+        return scope.sidebarRightTabs.register({
+          id: '@local/dsh-personal-knowledge-base/knowledge',
+          kind: 'knowledge-base',
+          priority: 'extension',
+          multiple: false,
+          keepMounted: true,
+          title: () => rightTranslate('panel'),
+          guide: [{
+            id: 'knowledge-base',
+            title: () => rightTranslate('panel'),
+            description: () => rightTranslate('right.description'),
+            icon: KnowledgeGlyph,
+          }],
+        })
+      } catch (error) {
+        console.error('knowledge base: right tab type failed', error)
+        return () => {}
+      }
+    }, 'knowledge base: right tab type')
+  })
+
 }
 
 export { KnowledgeBase, firstFreeNote, resolveRelative }

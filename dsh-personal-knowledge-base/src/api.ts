@@ -26,6 +26,7 @@ export interface KbState {
   name: string
   tree: TreeNode[]
   settings: KbSettings
+  recentVaults: string[]
   error: string
 }
 
@@ -41,6 +42,36 @@ export interface SearchHit {
   title: string
   excerpt: string
   matches: number
+}
+
+export interface Backlink {
+  path: string
+  title: string
+  excerpt: string
+}
+
+export interface TrashEntry {
+  trash: string
+  original: string
+  deletedAt: string
+}
+
+export interface TagInfo {
+  tag: string
+  count: number
+  paths: string[]
+}
+
+export interface BrokenLink {
+  from: string
+  target: string
+  line: number
+  kind: 'wiki' | 'markdown'
+}
+
+export interface OrphanNote {
+  path: string
+  title: string
 }
 
 export class ApiError extends Error {
@@ -88,6 +119,35 @@ export function getNote(path: string): Promise<NoteData> {
   return request<NoteData>(`/dsh-kb/note?path=${encodeURIComponent(path)}`)
 }
 
+export function getOrphans(): Promise<OrphanNote[]> {
+  return request<{ notes: OrphanNote[] }>('/dsh-kb/orphans').then(payload => payload.notes)
+}
+
+export function getBrokenLinks(): Promise<BrokenLink[]> {
+  return request<{ links: BrokenLink[] }>('/dsh-kb/links/broken').then(payload => payload.links)
+}
+
+export function getTags(): Promise<TagInfo[]> {
+  return request<{ tags: TagInfo[] }>('/dsh-kb/tags').then(payload => payload.tags)
+}
+
+export function getTrash(): Promise<TrashEntry[]> {
+  return request<{ entries: TrashEntry[] }>('/dsh-kb/trash').then(payload => payload.entries)
+}
+
+export function restoreTrash(trash: string): Promise<{ path: string }> {
+  return act({ op: 'trashRestore', trash })
+}
+
+export function purgeTrash(trash: string): Promise<{ removed: string }> {
+  return act({ op: 'trashDelete', trash })
+}
+
+export function getBacklinks(path: string, signal?: AbortSignal): Promise<Backlink[]> {
+  return request<{ backlinks: Backlink[] }>(`/dsh-kb/links?path=${encodeURIComponent(path)}`, { signal })
+    .then(payload => payload.backlinks)
+}
+
 export function searchNotes(query: string, signal?: AbortSignal): Promise<SearchHit[]> {
   return request<{ hits: SearchHit[] }>(`/dsh-kb/search?q=${encodeURIComponent(query)}`, { signal })
     .then(payload => payload.hits)
@@ -101,6 +161,17 @@ function act<T>(body: Record<string, unknown>): Promise<T> {
       'x-dsh-kb': '1',
     },
     body: JSON.stringify(body),
+  })
+}
+
+export function uploadImage(notePath: string, name: string, data: string): Promise<{ path: string }> {
+  return request<{ path: string }>('/dsh-kb/upload', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-dsh-kb': '1',
+    },
+    body: JSON.stringify({ notePath, name, data }),
   })
 }
 
@@ -120,8 +191,8 @@ export function createFolder(path: string): Promise<{ path: string }> {
   return act({ op: 'mkdir', path })
 }
 
-export function renameEntry(from: string, to: string): Promise<{ path: string }> {
-  return act({ op: 'rename', from, to })
+export function renameEntry(from: string, to: string, updateLinks = false): Promise<{ path: string; updated: number; warning: string }> {
+  return act({ op: 'rename', from, to, updateLinks })
 }
 
 export function removeEntry(path: string): Promise<{ path: string }> {

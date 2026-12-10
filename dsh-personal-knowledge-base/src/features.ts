@@ -24,14 +24,21 @@ export interface VaultFeature {
   run(context: FeatureContext): Promise<void>
 }
 
-function dailyPath(settings: KbSettings, today: string): string {
-  const dir = settings.dailyDir
-    .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .split('/')
-    .filter(part => part !== '' && part !== '.' && part !== '..')
-    .join('/')
+export function dailyPathFor(settings: KbSettings, today: string): string {
+  const parts: string[] = []
+  for (const part of settings.dailyDir.replace(/\\/g, '/').split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  const dir = parts.join('/')
   return dir === '' ? `${today}.md` : `${dir}/${today}.md`
+}
+
+export function dailyContentFor(settings: KbSettings, date: string): string {
+  return settings.dailyTemplate
+    .replaceAll('{date}', date)
+    .replaceAll('{title}', date)
 }
 
 export const diaryFeature: VaultFeature = {
@@ -40,10 +47,7 @@ export const diaryFeature: VaultFeature = {
   hintKey: 'feature.diaryHint',
   icon: 'calendar',
   async run({ settings, today, openOrCreate }) {
-    const content = settings.dailyTemplate
-      .replaceAll('{date}', today)
-      .replaceAll('{title}', today)
-    await openOrCreate(dailyPath(settings, today), content)
+    await openOrCreate(dailyPathFor(settings, today), dailyContentFor(settings, today))
   },
 }
 

@@ -16,7 +16,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "README.md",
+    "PLAN.md"
   ],
   "dsh": {
     "bundle": {
@@ -37,6 +39,16 @@
     "test": "node --experimental-strip-types --test src/*.test.ts"
   },
   "dependencies": {
+    "@milkdown/core": "^7.25.0",
+    "@milkdown/plugin-clipboard": "^7.25.0",
+    "@milkdown/plugin-cursor": "^7.25.0",
+    "@milkdown/plugin-history": "^7.25.0",
+    "@milkdown/plugin-listener": "^7.25.0",
+    "@milkdown/preset-commonmark": "^7.25.0",
+    "@milkdown/preset-gfm": "^7.25.0",
+    "@milkdown/prose": "^7.25.0",
+    "@milkdown/react": "^7.25.0",
+    "@milkdown/utils": "^7.25.0",
     "mermaid": "^12.4.1"
   },
   "devDependencies": {

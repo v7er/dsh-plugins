@@ -10,6 +10,7 @@ export interface Heading {
   level: number
   id: string
   text: string
+  line: number
 }
 
 export interface RenderOptions {
@@ -262,7 +263,7 @@ function renderBlocks(lines: string[], start: number, state: ParseState): { html
     if (heading !== null) {
       const level = heading[1].length
       const id = slug(heading[2], state.usedHeadings)
-      state.headings.push({ level, id, text: plainText(heading[2]) })
+      state.headings.push({ level, id, text: plainText(heading[2]), line: index })
       const tokens: string[] = []
       output += `<h${level} id="${id}">${renderInline(heading[2], state.options, tokens)}</h${level}>`
       index += 1

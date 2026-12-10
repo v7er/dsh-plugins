@@ -11,6 +11,7 @@ interface TreeProps {
   onOpen: (path: string) => void
   onRename: (path: string, isDir: boolean) => void
   onDelete: (path: string, isDir: boolean) => void
+  onMove: (from: string, toDir: string, isDir: boolean) => void
 }
 
 interface MenuState {
@@ -111,7 +112,7 @@ function RowContent({ node, open }: { node: TreeNode; open: boolean }): ReactNod
   )
 }
 
-function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu }: {
+function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu, onMove }: {
   node: TreeNode
   depth: number
   activePath: string
@@ -119,7 +120,9 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu 
   onToggle: (path: string) => void
   onOpen: (path: string) => void
   onMenu: (menu: MenuState) => void
+  onMove: (from: string, toDir: string, isDir: boolean) => void
 }): ReactNode {
+  const [dragOver, setDragOver] = useState(false)
   const t = useT()
   const row = useRef<HTMLDivElement>(null)
   const isDir = node.type === 'dir'
@@ -139,7 +142,37 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu 
 
   return (
     <div className="kb-tree-branch">
-      <div ref={row} className={active ? 'kb-tree-row kb-tree-row-active' : 'kb-tree-row'}>
+      <div
+        ref={row}
+        className={active ? 'kb-tree-row kb-tree-row-active' : 'kb-tree-row'}
+        draggable
+        onDragStart={event => {
+          event.dataTransfer.setData('application/x-dsh-kb-path', node.path)
+          event.dataTransfer.setData('application/x-dsh-kb-dir', isDir ? '1' : '0')
+          event.dataTransfer.setData('text/plain', node.path)
+          event.dataTransfer.effectAllowed = 'move'
+        }}
+        onDragOver={event => {
+          if (!isDir) return
+          const source = event.dataTransfer.types.includes('application/x-dsh-kb-path')
+          if (!source) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect = 'move'
+          setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={event => {
+          if (!isDir) return
+          const source = event.dataTransfer.getData('application/x-dsh-kb-path')
+          if (source === '') return
+          event.preventDefault()
+          event.stopPropagation()
+          setDragOver(false)
+          onMove(source, node.path, event.dataTransfer.getData('application/x-dsh-kb-dir') === '1')
+        }}
+      >
+        {dragOver ? <span className="kb-tree-drop" aria-hidden="true" /> : null}
         <button
           type="button"
           className="kb-tree-item"
@@ -175,6 +208,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu 
                 onToggle={onToggle}
                 onOpen={onOpen}
                 onMenu={onMenu}
+                onMove={onMove}
               />
             ))}
           </div>
@@ -184,7 +218,7 @@ function TreeRow({ node, depth, activePath, collapsed, onToggle, onOpen, onMenu 
   )
 }
 
-export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRename, onDelete }: TreeProps): ReactNode {
+export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRename, onDelete, onMove }: TreeProps): ReactNode {
   const t = useT()
   const [menu, setMenu] = useState<MenuState | null>(null)
 
@@ -198,7 +232,23 @@ export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRe
   }
 
   return (
-    <nav className="kb-tree" aria-label={t('tree.label')}>
+    <nav
+      className="kb-tree"
+      aria-label={t('tree.label')}
+      onDragOver={event => {
+        if (event.dataTransfer.types.includes('application/x-dsh-kb-path')) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+        }
+      }}
+      onDrop={event => {
+        if (event.target !== event.currentTarget) return
+        const source = event.dataTransfer.getData('application/x-dsh-kb-path')
+        if (source === '') return
+        event.preventDefault()
+        onMove(source, '', event.dataTransfer.getData('application/x-dsh-kb-dir') === '1')
+      }}
+    >
       {nodes.map(node => (
         <TreeRow
           key={node.path}
@@ -209,6 +259,7 @@ export function VaultTree({ nodes, activePath, collapsed, onToggle, onOpen, onRe
           onToggle={onToggle}
           onOpen={onOpen}
           onMenu={setMenu}
+          onMove={onMove}
         />
       ))}
       {menu === null ? null : (

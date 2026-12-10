@@ -5,19 +5,36 @@ A local Markdown knowledge base inside DeepSeek Harness. Pick any folder, browse
 ## What it does
 
 - Keeps the vault on disk. There is no database, import step, or cloud account.
-- Shows a compact vault tree with folders, notes, search, and tabbed editing.
+- Shows a compact vault tree with folders, including empty folders, notes, search, and tabbed editing.
+- Uses Milkdown for the rich editor and the preview panel, with a Markdown source mode.
+- Source mode has syntax highlighting. Undo and redo work in the rich editor.
+- Adds a Knowledge tab to the right sidebar for browsing and previewing notes. Open in main switches to the editor. The topbar bookmark button opens the right tab from the main panel.
+- Restores open tabs after reload.
+- Command palette for notes and actions (`Cmd/Ctrl+K`).
+- Outline rail, in-note find, and heading jump.
+- Tag browser for frontmatter tags and inline `#tags`.
+- Daily archive dialog for any date.
+- Recent vaults in settings.
+- Insert note link picker in the editor.
+- Rename updates wikilinks and markdown links, with backups in `.dsh-kb-trash/backups`.
+- Broken-link and orphan-note reports.
+- Drag notes and folders onto a folder to move them.
 - Autosaves with an mtime check, so a file changed by another editor is not overwritten silently.
 - Renders headings, lists, task lists, tables, quotes, callouts, links, wikilinks, images, code, and Mermaid fences.
 - Creates or opens `Daily/YYYY-MM-DD.md` from a configurable template.
-- Moves deleted notes and folders to `.dsh-kb-trash` inside the vault instead of deleting them.
+- Moves deleted notes and folders to `.dsh-kb-trash` inside the vault instead of deleting them. The trash browser restores or purges entries.
+- Shows backlinks for the open note.
+- Paste or drop an image to store it beside the note and insert the Markdown link.
 - Exposes `/kb` with `status`, `today`, `search <text>`, and `open <path>`.
+- Writes client failures to `client-errors.log` beside the plugin.
+- Keeps overwrite backups under `.dsh-kb-trash/backups`.
 
 ## Layout
 
 ```
 index.ts              Host: vault reads and writes, HTTP API, /kb command
 src/client.tsx        Client: vault shell, tabs, search, dialogs
-src/editor.tsx        Markdown editor, toolbar, preview, Mermaid
+src/editor.tsx        Milkdown rich editor, Markdown source mode, toolbar, preview, Mermaid
 src/markdown.ts       Safe Markdown renderer
 src/features.ts       Feature registry and the diary feature
 src/tree.tsx          Vault tree and row menu
@@ -59,3 +76,6 @@ Reading this as a single-user local knowledge workspace, hosted inside DSH. The 
 - A save conflict shows Reload or Overwrite. Overwrite first copies the other version into `.dsh-kb-trash`. There is no line-level merge.
 - Images support png, jpeg, gif, webp, and avif. SVG is not served.
 - Mermaid is bundled, so diagrams render offline.
+- A client smoke test loads the built bundle and checks the main, sidebar, and right-tab registrations.
+- The vault is the export. Copy the folder to back it up or move it. Opening another folder is the import path.
+- Graph view is intentionally post-1.0. Backlinks, tags, outlines, broken links, and orphans cover the knowledge structure.

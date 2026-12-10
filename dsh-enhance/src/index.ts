@@ -5,11 +5,12 @@
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import { createServer as createHttpServer, request } from 'node:http'
-import { existsSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
 import { parseNameStatusZ, parseNumstatZ, parseRefs, parseStatusEntries, safeJoin, withinRoot, type GitRefName } from './git-tree.ts'
 
 export const name = '@local/dsh-enhance'
@@ -261,7 +262,7 @@ interface IssueRow {
 
 /** One issue with its comments, for the menu's detail view. */
 interface IssueDetail extends IssueRow {
-  comments: Array<{ author: string; message: string }>
+  comments: Array<{ id: string; author: string; message: string }>
 }
 
 /** Run git-bug in the repository, bounded in time and output. */
@@ -335,6 +336,182 @@ async function listIssues(root: string): Promise<IssueRow[]> {
   return Array.isArray(parsed) ? parsed.map(issueRow) : []
 }
 
+/**
+ * The cycle every issue belongs to. git-bug has no custom fields, so the cycle
+ * is one label: `cycle:<year>-<month>`.
+ */
+function cycleLabel(): string {
+  const now = new Date()
+  return `cycle:${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+/**
+ * Give the current cycle label to every issue that has no cycle label yet, and
+ * return the list as the client will read it.
+ *
+ * @param root - repository root.
+ * @param rows - issues just read from git-bug.
+ * @returns the same rows with the label added where it was written.
+ */
+async function withCycleLabels(root: string, rows: IssueRow[]): Promise<IssueRow[]> {
+  const label = cycleLabel()
+  const missing = rows.filter((row) => !row.labels.some((value) => value.startsWith('cycle:')))
+  if (missing.length === 0) return rows
+  for (const row of missing) {
+    try {
+      await runGitBug(root, ['bug', 'label', 'new', row.id, label])
+    } catch {
+      // A label that cannot be written must not hide the issue list.
+    }
+  }
+  const changed = new Set(missing.map((row) => row.id))
+  return rows.map((row) => changed.has(row.id) ? { ...row, labels: [...row.labels, label] } : row)
+}
+
+/** The issue list with cycle labels enforced. */
+async function readIssues(root: string): Promise<IssueRow[]> {
+  return withCycleLabels(root, await listIssues(root))
+}
+
+/** Cycle names and every label used by the issues, for the pickers. */
+function metadataOf(rows: IssueRow[]): { cycle: string; cycles: string[]; labels: string[] } {
+  const labels = [...new Set(rows.flatMap((row) => row.labels))].sort((left, right) => left.localeCompare(right))
+  const cycles = labels
+    .filter((label) => label.startsWith('cycle:'))
+    .map((label) => label.slice('cycle:'.length))
+    .sort((left, right) => right.localeCompare(left))
+  return { cycle: cycleLabel().slice('cycle:'.length), cycles, labels }
+}
+
+/** A cycle name: the part after a cycle label prefix. */
+const CYCLE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
+
+/** Any git-bug label the pane may write. */
+const LABEL_VALUE = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,79}$/
+
+/** One issue's agent run: the worktree it edits, the session that runs it, and where it stands. */
+interface IssueAi {
+  status: 'working' | 'review' | 'blocked'
+  sessionId: string
+  worktree: string
+  branch: string
+  baseSha: string
+  startedAt: string
+  updatedAt: string
+  reason: string
+}
+
+/** Per-repository issue state, keyed by repository root and issue id. */
+type IssueAiStore = Record<string, Record<string, IssueAi>>
+
+/** Read the issue state file; a missing or broken file is an empty store. */
+function readAiStore(path: string): IssueAiStore {
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    if (parsed !== null && typeof parsed === 'object') return parsed as IssueAiStore
+  } catch {
+    // First run, or a file a crash left half-written.
+  }
+  return {}
+}
+
+/** Replace the issue state file atomically. */
+function writeAiStore(path: string, store: IssueAiStore): void {
+  mkdirSync(dirname(path), { recursive: true })
+  const temporary = path + '.tmp'
+  writeFileSync(temporary, JSON.stringify(store, null, 2), 'utf8')
+  renameSync(temporary, path)
+}
+
+/** Worktree and branch one issue's agent run owns. */
+function issueWorktree(root: string, short: string): { worktree: string; branch: string } {
+  const branch = `issue-${short}`
+  return { worktree: join(root, '.worktrees', branch), branch }
+}
+
+/** Create the issue worktree on first start, and keep `.worktrees/` out of `git status`. */
+async function ensureIssueWorktree(root: string, worktree: string, branch: string): Promise<void> {
+  if (!existsSync(join(worktree, '.git'))) {
+    mkdirSync(dirname(worktree), { recursive: true })
+    let branchExists = true
+    try {
+      await runGit(root, ['rev-parse', '--verify', '--quiet', branch], 10_000)
+    } catch {
+      branchExists = false
+    }
+    if (branchExists) await runGit(root, ['worktree', 'add', worktree, branch], 60_000)
+    else await runGit(root, ['worktree', 'add', '-b', branch, worktree], 60_000)
+  }
+  try {
+    const excludePath = join(root, '.git', 'info', 'exclude')
+    mkdirSync(dirname(excludePath), { recursive: true })
+    const current = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : ''
+    if (!current.split(/\r?\n/).some((line) => line.trim() === '.worktrees/')) {
+      writeFileSync(excludePath, `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}.worktrees/\n`)
+    }
+  } catch {
+    // The worktree works; the human may see `.worktrees/` as untracked.
+  }
+}
+
+/** What the agent is asked to do with one issue. */
+function issuePrompt(issue: IssueDetail, worktree: string, branch: string): string {
+  const comments = issue.comments
+    .map((comment) => `- ${comment.author === '' ? 'someone' : comment.author}: ${comment.message}`)
+    .join('\n')
+  return `Work on git-bug issue #${issue.short}: ${issue.title}
+
+${comments}
+
+Repository worktree: ${worktree}
+Branch: ${branch}
+
+Implement the change in that worktree, run the relevant checks, and commit with a message starting "issue ${issue.short}: ". Leave the other branches alone.`
+}
+
+/** The rows a repository currently has agent state for. */
+function repoAi(store: IssueAiStore, root: string): Record<string, IssueAi> {
+  return store[root] ?? {}
+}
+
+/**
+ * Settle one finished agent turn: a clean worktree with a new commit is ready
+ * for review; anything else is blocked with the reason.
+ *
+ * @param path - the issue state file.
+ * @param sessionId - the session whose turn ended.
+ */
+async function finishIssueTurn(path: string, sessionId: string): Promise<void> {
+  const store = readAiStore(path)
+  let changed = false
+  for (const issues of Object.values(store)) {
+    for (const ai of Object.values(issues)) {
+      if (ai.sessionId !== sessionId || ai.status !== 'working') continue
+      try {
+        const dirty = (await runGit(ai.worktree, ['status', '--porcelain'])).trim()
+        const head = (await runGit(ai.worktree, ['rev-parse', 'HEAD'])).trim()
+        if (dirty === '' && head !== ai.baseSha) {
+          ai.status = 'review'
+          ai.reason = ''
+        } else if (dirty !== '') {
+          ai.status = 'blocked'
+          ai.reason = 'Uncommitted changes when the turn ended'
+        } else {
+          ai.status = 'blocked'
+          ai.reason = 'No commit when the turn ended'
+        }
+        ai.updatedAt = new Date().toISOString()
+        changed = true
+      } catch {
+        // A removed worktree keeps its last state; Start recreates it.
+      }
+    }
+  }
+  if (changed) writeAiStore(path, store)
+}
+
+
+
 /** One issue with its comments. */
 async function showIssue(root: string, id: string): Promise<IssueDetail> {
   const parsed = JSON.parse(await runGitBug(root, ['bug', 'show', id, '-f', 'json']))
@@ -342,6 +519,7 @@ async function showIssue(root: string, id: string): Promise<IssueDetail> {
     ...issueRow(parsed),
     comments: Array.isArray(parsed?.comments)
       ? parsed.comments.map((comment: any) => ({
+          id: typeof comment?.id === 'string' ? comment.id : '',
           author: typeof comment?.author?.name === 'string' ? comment.author.name : '',
           message: typeof comment?.message === 'string' ? comment.message : '',
         }))
@@ -437,6 +615,7 @@ export function apply(ctx: any, config: any = {}) {
   const here = dirname(fileURLToPath(import.meta.url))
   const rootDir = existsSync(join(here, 'config.json')) ? here : join(here, '..')
   const configPath = join(rootDir, 'config.json')
+  const issueAiPath = join(rootDir, 'issues-ai.json')
   const flowDbPath = join(rootDir, 'flow.db')
   let flowDb: DatabaseSync | undefined
   const openFlowDb = (): DatabaseSync => {
@@ -1242,7 +1421,17 @@ export function apply(ctx: any, config: any = {}) {
         }
 
         if (op === 'list') {
-          sendJson(res, 200, { available: true, user: await ensureGitBugUser(root), issues: await listIssues(root) })
+          const rows = await readIssues(root)
+          const meta = metadataOf(rows)
+          sendJson(res, 200, {
+            available: true,
+            user: await ensureGitBugUser(root),
+            cycle: meta.cycle,
+            cycles: meta.cycles,
+            labels: meta.labels,
+            issues: rows,
+            ai: repoAi(readAiStore(issueAiPath), root),
+          })
           return
         }
         if (op === 'show') {
@@ -1258,10 +1447,111 @@ export function apply(ctx: any, config: any = {}) {
         if (op === 'new') {
           const title = text(body.title, 200)
           const message = text(body.message, 100_000)
+          const cycle = text(body.cycle, 40)
+          if (title === '') throw new Error('title is required')
+          if (cycle !== '' && !CYCLE_VALUE.test(cycle)) throw new Error('invalid cycle name')
+          await ensureGitBugUser(root)
+          const output = await runGitBug(root, message === ''
+            ? ['bug', 'new', '-t', title, '--non-interactive']
+            : ['bug', 'new', '-t', title, '-m', message, '--non-interactive'])
+          // Name the issue's cycle now; the list read below fills the rest.
+          const created = /^([0-9a-f]{6,64})\s+created/m.exec(output)?.[1]
+          if (created !== undefined && cycle !== '') {
+            try {
+              await runGitBug(root, ['bug', 'label', 'new', created, 'cycle:' + cycle])
+            } catch {
+              // The label is not worth failing the issue for.
+            }
+          }
+          sendJson(res, 200, { ok: true, issues: await readIssues(root) })
+          return
+        }
+        if (op === 'title') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          const title = text(body.title, 200)
           if (title === '') throw new Error('title is required')
           await ensureGitBugUser(root)
-          await runGitBug(root, message === '' ? ['bug', 'new', '-t', title] : ['bug', 'new', '-t', title, '-m', message])
-          sendJson(res, 200, { ok: true, issues: await listIssues(root) })
+          await runGitBug(root, ['bug', 'title', 'edit', issueId, '-t', title, '--non-interactive'])
+          sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        if (op === 'commentEdit') {
+          const commentId = typeof body.commentId === 'string' ? body.commentId : ''
+          if (!ISSUE_ID.test(commentId)) throw new Error('invalid comment id')
+          const message = text(body.message, 100_000)
+          if (message === '') throw new Error('message is required')
+          await ensureGitBugUser(root)
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          await runGitBug(root, ['bug', 'comment', 'edit', commentId, '-m', message, '--non-interactive'])
+          sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        if (op === 'label') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          const label = text(body.label, 80)
+          if (!LABEL_VALUE.test(label)) throw new Error('invalid label')
+          if (body.action !== 'add' && body.action !== 'remove') throw new Error('action must be add or remove')
+          await ensureGitBugUser(root)
+          // Adding a cycle label replaces the issue's other cycle labels.
+          if (body.action === 'add' && label.startsWith('cycle:')) {
+            const current = await showIssue(root, issueId)
+            for (const existing of current.labels) {
+              if (!existing.startsWith('cycle:') || existing === label) continue
+              try {
+                await runGitBug(root, ['bug', 'label', 'rm', issueId, existing])
+              } catch {
+                // A failed removal leaves the old label; the add below still runs.
+              }
+            }
+          }
+          await runGitBug(root, ['bug', 'label', body.action === 'add' ? 'new' : 'rm', issueId, label])
+          sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        if (op === 'start') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          const issue = await showIssue(root, issueId)
+          if (issue.status === 'closed') throw new Error('Reopen the issue before starting')
+          const controller = ctx.get('sessionController')
+          if (controller === undefined) throw new Error('Session creation is unavailable in this profile')
+          const { worktree, branch } = issueWorktree(root, issue.short)
+          await ensureIssueWorktree(root, worktree, branch)
+          const store = readAiStore(issueAiPath)
+          const previous = store[root]?.[issue.id]
+          const baseSha = (await runGit(worktree, ['rev-parse', 'HEAD'])).trim()
+          const prompt = issuePrompt(issue, worktree, branch)
+          const send = (sessionId: string) => controller.prompt({
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: prompt }],
+          }, new AbortController().signal)
+          let sessionId = previous?.sessionId ?? ''
+          if (sessionId !== '') {
+            try {
+              await send(sessionId)
+            } catch {
+              sessionId = ''
+            }
+          }
+          if (sessionId === '') {
+            const created = await controller.create({ cwd: worktree })
+            sessionId = created.sessionId
+            await send(sessionId)
+          }
+          const state: IssueAi = {
+            status: 'working',
+            sessionId,
+            worktree,
+            branch,
+            baseSha,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            reason: '',
+          }
+          store[root] = { ...(store[root] ?? {}), [issue.id]: state }
+          writeAiStore(issueAiPath, store)
+          sendJson(res, 200, { ok: true, ai: state })
           return
         }
         if (op === 'comment') {
@@ -1269,7 +1559,7 @@ export function apply(ctx: any, config: any = {}) {
           const message = text(body.message, 100_000)
           if (message === '') throw new Error('message is required')
           await ensureGitBugUser(root)
-          await runGitBug(root, ['bug', 'comment', 'new', issueId, '-m', message])
+          await runGitBug(root, ['bug', 'comment', 'new', issueId, '-m', message, '--non-interactive'])
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }
@@ -1277,7 +1567,7 @@ export function apply(ctx: any, config: any = {}) {
           if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
           if (body.status !== 'open' && body.status !== 'closed') throw new Error('status must be open or closed')
           await ensureGitBugUser(root)
-          await runGitBug(root, ['bug', 'status', body.status, issueId])
+          await runGitBug(root, ['bug', 'status', body.status === 'closed' ? 'close' : 'open', issueId])
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }
@@ -1288,6 +1578,12 @@ export function apply(ctx: any, config: any = {}) {
       }
     },
   }), 'dsh-enhance: issues route')
+
+  // A finished agent turn on an issue worktree settles that issue's state.
+  ctx.effect(() => ctx.on('session/event', (session: any, event: any) => {
+    if (event?.type !== 'turn/end') return
+    void finishIssueTurn(issueAiPath, session.id)
+  }), 'dsh-enhance: issue turn end')
 
   const jsonFileRoute = (path: string, filePath: string, fallback: any) => ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

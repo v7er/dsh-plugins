@@ -34,7 +34,10 @@ function dshClientWrapper(): Plugin {
 export default defineConfig({
   plugins: [dshClientWrapper()],
   define: {
-    'process.env.NODE_ENV': JSON.stringify('production'),
+    // The app serves the client from `dsh-app://`, which tldraw does not count as
+    // development, so the editor gates itself after 5s. A non-HTTPS local protocol
+    // is development by tldraw's documented rule; tell the bundle that.
+    'process.env.NODE_ENV': JSON.stringify('development'),
   },
   build: {
     outDir: 'dist',

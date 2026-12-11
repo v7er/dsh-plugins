@@ -10,3 +10,6 @@
 # Local editor settings
 .claude/settings.local.json
 linear.db
+
+# Uploaded workspace logos
+dsh-enhance/logos/

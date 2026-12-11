@@ -102,7 +102,7 @@ Edit `groups.json`:
 }
 ```
 
-Group rows render above ungrouped workspaces, with a title and member count. Members indent under the group and are always visible. The header's `+` creates an empty group (it asks for a name and saves it to `groups.json`). A group's `+` opens a menu of ungrouped workspaces plus **Add folder…**, so a new group can be filled without editing the file. Empty groups stay visible.
+Group rows render above ungrouped workspaces, with an icon, title, and member count. Members indent under the group and are always visible. The header's `+` creates an empty group (it asks for a name and saves it to `groups.json`). A group's `+` opens a menu of ungrouped workspaces plus **Add folder…**, so a new group can be filled without editing the file. Empty groups stay visible. A group's `⋯` opens **Change icon**, the same Lucide grid plus **Upload logo…**; `icon` and `logo` are written to `groups.json`.
 
 Workspaces that belong to no group are not shown as rows: their sessions are listed flat under the groups. A workspace with no sessions keeps its row so it can still be managed.
 
@@ -123,6 +123,8 @@ Edit `badges.json` in the plugin directory:
 - Keys match a workspace by canonical path first, then by title.
 - `icon` is a Lucide icon name (`folder`, `rocket`, `code`, `terminal`, `database`, `globe`, `package`, `palette`, `wrench`, `bug`, `zap`, `star`, `heart`, `home`, `layers`, `box`, `cpu`, `cloud`, `git-branch`, `file-code`, `flask-conical`, `shield`, `sparkles`, `target`, `trophy`, `coffee`, `music`, `camera`, `image`, `map`, `compass`, `key`, `lock`, `bell`, `calendar`, `clock`, `mail`, `message-square`, `users`, `user`, `settings`, `hammer`, `pen-tool`, `brush`, `graduation-cap`, `lightbulb`, `puzzle`, `gamepad-2`, `car`, `plane`, `leaf`, `sun`, `moon`). Any other string renders as text, so an emoji still works.
 - `badge` is the pill text; `color` is any CSS color.
+- `logo` is set by **Change icon → Upload logo…**, not by hand. PNG, JPEG, WebP, GIF, or SVG under 2 MB; the file lands in `logos/` and the entry stores its URL. Picking a Lucide icon clears the logo.
+- The current workspace's logo also sits left of the composer card, absolute and outside the card. It hides while the conversation column is too narrow to keep it clear of the card.
 - `shadowBrowser: false` disables the replacement and restores the shipped browser without uninstalling.
 
 ## Tool decorators

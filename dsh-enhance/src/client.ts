@@ -69,6 +69,9 @@ let paletteContext: any = null
       'browser.collapseAll': 'Collapse all (keep running)',
       'browser.more': 'More',
       'browser.changeIcon': 'Change icon',
+      'browser.uploadLogo': 'Upload logo…',
+      'browser.logoTooLarge': 'Pick an image under 2 MB.',
+      'browser.logoEndpointMissing': 'Logo upload needs a DSH restart.',
       'browser.empty': 'No workspaces',
       'browser.newGroup': 'New group',
       'browser.groupName': 'Group name',
@@ -228,6 +231,9 @@ let paletteContext: any = null
       'browser.collapseAll': '全部收起（保留运行中）',
       'browser.more': '更多',
       'browser.changeIcon': '更换图标',
+      'browser.uploadLogo': '上传标志…',
+      'browser.logoTooLarge': '请选择小于 2 MB 的图片。',
+      'browser.logoEndpointMissing': '标志上传需要重启 DSH。',
       'browser.empty': '没有工作区',
       'browser.newGroup': '新建分组',
       'browser.groupName': '分组名称',
@@ -569,6 +575,118 @@ let paletteContext: any = null
         : kind === 'done'
           ? 'var(--dsw-alias-state-success-primary)'
           : 'var(--dsw-alias-label-secondary)'
+
+    const EMPTY_WORKSPACES = { items: [] }
+
+    /**
+     * Uploaded project logo, parked left of the composer card. It is decorative
+     * and must never cover the card or the transcript: the slot has no space of
+     * its own, so it renders absolute and hides when the card is near the edge.
+     */
+    function WorkspaceAvatar() {
+      const subscribeSessions = React.useCallback((listener: () => void) => {
+        const store = sessionsService?.list
+        return store === undefined ? () => {} : store.subscribe(listener)
+      }, [])
+      const getSessionId = React.useCallback(() => {
+        const state = sessionsService?.list?.getSnapshot()
+        if (state === null || typeof state !== 'object' || state.phase !== 'ready') return ''
+        const current = (Object.values(state.byId ?? {}) as any[])
+          .find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
+        return typeof current?.id === 'string' ? current.id : ''
+      }, [])
+      const sessionId = React.useSyncExternalStore(subscribeSessions, getSessionId)
+      const subscribeWorkspaces = React.useCallback((listener: () => void) => {
+        const store = workspacesService?.list
+        return store === undefined ? () => {} : store.subscribe(listener)
+      }, [])
+      const getWorkspaces = React.useCallback(
+        () => workspacesService?.list?.getSnapshot() ?? EMPTY_WORKSPACES,
+        [],
+      )
+      const workspaceState = React.useSyncExternalStore(subscribeWorkspaces, getWorkspaces)
+      const [badges, setBadges] = React.useState<any>(null)
+      const cardRef = React.useRef<any>(null)
+      const [room, setRoom] = React.useState(false)
+
+      React.useEffect(() => {
+        let live = true
+        const load = () => {
+          void fetch('/dsh-enhance/badges')
+            .then((response) => response.json())
+            .then((data) => {
+              if (live) setBadges(data)
+            })
+            .catch(() => {})
+        }
+        load()
+        window.addEventListener('dsh-enhance:badges', load)
+        return () => {
+          live = false
+          window.removeEventListener('dsh-enhance:badges', load)
+        }
+      }, [])
+
+      const workspace = (workspaceState.items ?? [])
+        .find((item: any) => Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId))
+      const logo = workspace === undefined
+        ? undefined
+        : (badges?.workspaces?.[workspace.path]?.logo ?? badges?.workspaces?.[workspace.title]?.logo)
+
+      React.useLayoutEffect(() => {
+        const card = cardRef.current?.closest('[data-composer-card]')
+        const seat = card?.closest('[data-composer-seat]')
+        if (logo === undefined || card === null || card === undefined) {
+          setRoom(false)
+          return
+        }
+        // Stay inside the composer seat: outside it the avatar would cover the sidebar.
+        const measure = () => {
+          const cardRect = card.getBoundingClientRect()
+          const seatRect = seat?.getBoundingClientRect()
+          setRoom(cardRect.left - (seatRect?.left ?? cardRect.left) >= 60)
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(card)
+        if (seat !== null && seat !== undefined) observer.observe(seat)
+        window.addEventListener('resize', measure)
+        return () => {
+          observer.disconnect()
+          window.removeEventListener('resize', measure)
+        }
+      }, [logo])
+
+      if (logo === undefined) return null
+      return h('span', {
+        ref: cardRef,
+        style: {
+          position: 'absolute',
+          top: '8px',
+          left: '-52px',
+          display: room ? 'flex' : 'none',
+          width: '40px',
+          height: '40px',
+          pointerEvents: 'none',
+          zIndex: 1,
+        },
+      }, room
+        ? h('img', {
+            src: logo,
+            alt: String(workspace.title || workspace.path),
+            width: 40,
+            height: 40,
+            style: {
+              display: 'block',
+              width: '40px',
+              height: '40px',
+              objectFit: 'contain',
+              borderRadius: 'var(--dsw-radius-sm)',
+              background: 'var(--dsw-alias-bg-layer-2)',
+            },
+          })
+        : null)
+    }
 
     function StatusBar({ t, useSessions, usePanelInfo, useWorkspaces, useSessionStatus, openPath }) {
       const config = React.useSyncExternalStore(statusbarStore.subscribe, statusbarStore.get)
@@ -1379,6 +1497,21 @@ let paletteContext: any = null
       padding: 0,
     })
 
+    const uploadLogoStyle = {
+      gridColumn: '1 / -1',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '28px',
+      border: '1px dashed var(--dsw-alias-border-l2)',
+      borderRadius: 'var(--dsw-radius-xs)',
+      background: 'transparent',
+      color: 'var(--dsw-alias-label-primary)',
+      font: 'inherit',
+      fontSize: '12px',
+      cursor: 'pointer',
+    }
+
     const sessionRowStyle = {
       display: 'flex',
       alignItems: 'center',
@@ -1552,14 +1685,83 @@ let paletteContext: any = null
       const setIcon = (workspace, name) => {
         const next = {
           ...badgeConfig,
-          [workspace.path]: { ...(badgeConfig[workspace.path] ?? {}), icon: name },
+          [workspace.path]: { ...(badgeConfig[workspace.path] ?? {}), icon: name, logo: undefined },
         }
         setBadgeConfig(next)
         setIconFor(null)
+        window.dispatchEvent(new Event('dsh-enhance:badges'))
         void fetch('/dsh-enhance/badges', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ shadowBrowser: true, workspaces: next }),
+        }).catch(() => {})
+      }
+
+      const pickLogo = (key, onUploaded) => {
+        const input = document.createElement('input')
+        input.type = 'file'
+        input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml'
+        input.onchange = () => {
+          const file = input.files?.[0]
+          if (file === undefined) return
+          if (file.size > 2 * 1024 * 1024) {
+            window.alert(t('browser.logoTooLarge'))
+            return
+          }
+          const reader = new FileReader()
+          reader.onload = async () => {
+            try {
+              const response = await fetch('/dsh-enhance/logo', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ path: key, data: reader.result }),
+              })
+              // An old Host build has no route: 404 with an empty body, so never assume JSON.
+              const text = await response.text()
+              let data: any = {}
+              try {
+                data = text === '' ? {} : JSON.parse(text)
+              } catch {
+                // handled below by status
+              }
+              if (!response.ok) {
+                throw new Error(data.error ?? (response.status === 404
+                  ? t('browser.logoEndpointMissing')
+                  : `upload failed (${response.status})`))
+              }
+              onUploaded(data.url)
+              setIconFor(null)
+            } catch (error) {
+              window.alert(String(error instanceof Error ? error.message : error))
+            }
+          }
+          reader.readAsDataURL(file)
+        }
+        input.click()
+      }
+
+      const uploadLogo = (workspace) => pickLogo(workspace.path, (url) => {
+        const next = {
+          ...badgeConfig,
+          [workspace.path]: { ...(badgeConfig[workspace.path] ?? {}), logo: url },
+        }
+        setBadgeConfig(next)
+        window.dispatchEvent(new Event('dsh-enhance:badges'))
+        void fetch('/dsh-enhance/badges', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ shadowBrowser: true, workspaces: next }),
+        }).catch(() => {})
+      })
+
+      const setGroupMark = (groupId, patch) => {
+        const next = groups.map((group) => group.id === groupId ? { ...group, ...patch } : group)
+        setGroups(next)
+        setIconFor(null)
+        void fetch('/dsh-enhance/groups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ groups: next }),
         }).catch(() => {})
       }
 
@@ -1699,6 +1901,26 @@ let paletteContext: any = null
         )
       }
 
+      const uploadGroupLogo = (group) => pickLogo('group:' + group.id, (url) => {
+        setGroupMark(group.id, { logo: url, icon: undefined })
+      })
+
+      const iconPicker = (label, current, onPick, onUpload) => h('div', {
+        style: iconPopoverStyle,
+        role: 'dialog',
+        'aria-label': label,
+      },
+        h('button', { type: 'button', style: uploadLogoStyle, onClick: onUpload }, t('browser.uploadLogo')),
+        Object.keys(LUCIDE).map((name) => h('button', {
+          key: name,
+          type: 'button',
+          style: iconChoiceStyle(current === name),
+          title: name,
+          'aria-label': name,
+          onClick: () => onPick(name),
+        }, h(WorkspaceIcon, { name, size: 18 }))),
+      )
+
       const renderWorkspace = (workspace, indent) => {
         const badge = badgeOf(workspace, badgeConfig)
         const title = workspace.title || workspace.path
@@ -1767,7 +1989,15 @@ let paletteContext: any = null
                 ...iconStyle,
                 color: isCollapsed ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-state-success-primary)',
               },
-            }, h(WorkspaceIcon, { name: badge?.icon ?? 'folder', size: 16 })),
+            }, badge?.logo
+              ? h('img', {
+                  src: badge.logo,
+                  alt: '',
+                  width: 16,
+                  height: 16,
+                  style: { display: 'block', width: '16px', height: '16px', objectFit: 'contain', borderRadius: 'var(--dsw-radius-xs)' },
+                })
+              : h(WorkspaceIcon, { name: badge?.icon ?? 'folder', size: 16 })),
             h('span', { style: workspaceTitleStyle }, title),
             ),
             h('span', {
@@ -1832,16 +2062,7 @@ let paletteContext: any = null
                 )
               : null,
             iconOpen
-              ? h('div', { style: iconPopoverStyle, role: 'dialog', 'aria-label': t('browser.changeIcon') },
-                  Object.keys(LUCIDE).map((name) => h('button', {
-                    key: name,
-                    type: 'button',
-                    style: iconChoiceStyle(badge?.icon === name),
-                    title: name,
-                    'aria-label': name,
-                    onClick: () => setIcon(workspace, name),
-                  }, h(WorkspaceIcon, { name, size: 18 }))),
-                )
+              ? iconPicker(t('browser.changeIcon'), badge?.icon, (name) => setIcon(workspace, name), () => uploadLogo(workspace))
               : null,
           ),
           renaming === workspace.workspaceId
@@ -1876,6 +2097,7 @@ let paletteContext: any = null
         const groupMenuKey = 'group:' + group.id
         const groupMenuOpen = menuFor === groupMenuKey
         const groupOverlayOpen = groupMenuOpen
+          || iconFor === groupMenuKey
           || members.some((workspace) => menuFor === workspace.workspaceId || iconFor === workspace.workspaceId)
         rows.push(h('div', {
           key: 'group:' + group.id,
@@ -1906,6 +2128,15 @@ let paletteContext: any = null
           },
         },
           h('div', { className: 'dsh-enhance-row', style: { ...workspaceRowStyle, paddingLeft: '8px', position: 'relative' } },
+            h('span', { style: iconStyle }, group.logo
+              ? h('img', {
+                  src: group.logo,
+                  alt: '',
+                  width: 16,
+                  height: 16,
+                  style: { display: 'block', width: '16px', height: '16px', objectFit: 'contain', borderRadius: 'var(--dsw-radius-xs)' },
+                })
+              : h(WorkspaceIcon, { name: group.icon ?? 'folder', size: 16 })),
             h('span', { style: workspaceTitleStyle }, group.title),
             h('span', { style: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' } }, String(members.length)),
             members.length === 0
@@ -1938,10 +2169,27 @@ let paletteContext: any = null
                     style: menuItemStyle,
                     onClick: () => {
                       setMenuFor(null)
+                      setIconFor(groupMenuKey)
+                    },
+                  }, t('browser.changeIcon')),
+                  h('button', {
+                    type: 'button',
+                    role: 'menuitem',
+                    style: menuItemStyle,
+                    onClick: () => {
+                      setMenuFor(null)
                       setRenaming(groupMenuKey)
                       setRenameDraft(group.title)
                     },
                   }, t('browser.renameGroup')),
+                )
+              : null,
+            iconFor === groupMenuKey
+              ? iconPicker(
+                  t('browser.changeIcon'),
+                  group.icon,
+                  (name) => setGroupMark(group.id, { icon: name, logo: undefined }),
+                  () => uploadGroupLogo(group),
                 )
               : null,
             h('button', {
@@ -2695,6 +2943,15 @@ let paletteContext: any = null
           return { status: 'handled', run: () => closeGlobalTab(tab) }
         },
       }), 'dsh-enhance: close tab shortcut')
+
+      ctx.effect(
+        () => ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+          name: 'conversation.input.overlay',
+          id: 'dsh-enhance.workspace-avatar',
+          locale: NS,
+        }, WorkspaceAvatar)),
+        'dsh-enhance: composer workspace avatar',
+      )
 
       ctx.effect(
         () => ctx.slots.inject('shell.bottom', () => ctx.slots.register({

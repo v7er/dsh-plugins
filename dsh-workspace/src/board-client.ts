@@ -1,6 +1,7 @@
 // @ts-nocheck — ported verbatim from dsh-linear/client.js; typed once the
 // git-bug data layer replaces the Linear calls.
 import React from 'react'
+import { logoOf, useProjectLogos } from './project-logo'
 const h = React.createElement
 const NS = 'dshWorkspaceBoard'
 const API = '/dsh-workspace/board'
@@ -19,7 +20,7 @@ const en = {
   'board.changeBoard': 'Change board',
   'board.settings': 'Settings',
   'board.setup': 'Set up dsh-workspace',
-  'board.setupHint': 'Add a Linear connection, then a board linked to one or more workspaces.',
+  'board.setupHint': 'Scan all workspaces to list every git-bug issue from the repositories bound to them.',
   'board.openSettings': 'Open settings',
   'board.noBoards': 'No boards yet.',
   'board.connectBoard': 'Connect this board',
@@ -43,6 +44,12 @@ const en = {
   'board.addBoard': 'Add board',
   'board.boardName': 'Board name',
   'board.addWorkspace': 'Add workspace',
+  'board.chooseConnection': 'Choose a repository',
+  'board.linkRepositories': 'Add all repositories',
+  'board.linkedRepositories': 'Added {count} repositories to this board.',
+  'board.scanWorkspaces': 'Scan all workspaces',
+  'board.scanned': 'Added {count} repositories.',
+  'board.scanFailed': '{count} could not be added.',
   'board.directory': 'Directory',
   'board.browse': 'Browse…',
   'board.project': 'Repository',
@@ -67,8 +74,8 @@ const en = {
   'board.promptHint': 'Placeholders: {identifier} {title} {description} {comments} {url} {path}',
   'board.settingsTitle': 'dsh-workspace settings',
   'board.connectionError': 'Could not connect.',
-  'board.connectionAdded': 'Connection added.',
-  'board.connectionRemoved': 'Connection removed.',
+  'board.connectionAdded': 'Repository added.',
+  'board.connectionRemoved': 'Repository removed.',
   'board.boardAdded': 'Board added.',
   'board.boardRemoved': 'Board removed.',
   'board.workspaceAdded': 'Workspace added.',
@@ -77,10 +84,11 @@ const en = {
   'board.removeBoardConfirm': 'Remove {name} and its local tasks?',
   'board.removeConnectionConfirm': 'Remove {name}?',
   'board.removeWorkspaceConfirm': 'Remove {name} from this board?',
-  'board.noConnections': 'No connections yet.',
+  'board.noConnections': 'No repositories yet.',
   'board.noProjects': 'No repositories. Connect a repository path.',
   'board.keyRequired': 'Enter an API key.',
   'board.nameRequired': 'Enter a name.',
+  'board.pathRequired': 'Enter a repository path.',
   'board.projectRequired': 'Choose a project.',
   'board.pathRequired': 'Choose a directory.',
   'board.connectionRequired': 'Choose a connection.',
@@ -116,6 +124,9 @@ const en = {
   'board.cancel': 'Cancel',
   'board.close': 'Close',
   'board.cycleFilter': 'Cycle',
+  'board.workspaceFilter': 'Workspace',
+  'board.allWorkspaces': 'All workspaces',
+  'board.groupWorkspace': 'Group by workspace',
   'board.allCycles': 'All cycles',
   'board.currentCycle': 'Current',
   'board.nextCycle': 'Next',
@@ -341,7 +352,7 @@ const zh = {
   'board.changeBoard': '切换看板',
   'board.settings': '设置',
   'board.setup': '设置 dsh-workspace',
-  'board.setupHint': '先添加 Linear 连接，再创建一个关联一个或多个工作区的看板。',
+  'board.setupHint': '扫描所有工作区，列出其中绑定的每个 git 仓库的全部 git-bug 议题。',
   'board.openSettings': '打开设置',
   'board.noBoards': '还没有看板。',
   'board.connectBoard': '连接此看板',
@@ -365,6 +376,12 @@ const zh = {
   'board.addBoard': '添加看板',
   'board.boardName': '看板名称',
   'board.addWorkspace': '添加工作区',
+  'board.chooseConnection': '选择仓库',
+  'board.linkRepositories': '添加所有仓库',
+  'board.linkedRepositories': '已向此看板添加 {count} 个仓库。',
+  'board.scanWorkspaces': '扫描所有工作区',
+  'board.scanned': '已添加 {count} 个仓库。',
+  'board.scanFailed': '{count} 个仓库添加失败。',
   'board.directory': '目录',
   'board.browse': '浏览…',
   'board.project': 'Linear 项目',
@@ -389,8 +406,8 @@ const zh = {
   'board.promptHint': '占位符：{identifier} {title} {description} {comments} {url} {path}',
   'board.settingsTitle': 'dsh-workspace 设置',
   'board.connectionError': '无法连接。',
-  'board.connectionAdded': '连接已添加。',
-  'board.connectionRemoved': '连接已移除。',
+  'board.connectionAdded': '仓库已添加。',
+  'board.connectionRemoved': '仓库已移除。',
   'board.boardAdded': '看板已添加。',
   'board.boardRemoved': '看板已移除。',
   'board.workspaceAdded': '工作区已添加。',
@@ -399,10 +416,11 @@ const zh = {
   'board.removeBoardConfirm': '移除 {name} 及其本地任务？',
   'board.removeConnectionConfirm': '移除 {name}？',
   'board.removeWorkspaceConfirm': '从此看板移除 {name}？',
-  'board.noConnections': '还没有连接。',
+  'board.noConnections': '还没有仓库。',
   'board.noProjects': '没有项目。请检查连接密钥。',
   'board.keyRequired': '请输入 API 密钥。',
   'board.nameRequired': '请输入名称。',
+  'board.pathRequired': '请输入仓库路径。',
   'board.projectRequired': '请选择项目。',
   'board.pathRequired': '请选择目录。',
   'board.connectionRequired': '请选择连接。',
@@ -438,6 +456,9 @@ const zh = {
   'board.cancel': '取消',
   'board.close': '关闭',
   'board.cycleFilter': '周期',
+  'board.workspaceFilter': '工作区',
+  'board.allWorkspaces': '全部工作区',
+  'board.groupWorkspace': '按工作区分组',
   'board.allCycles': '全部周期',
   'board.currentCycle': '当前',
   'board.nextCycle': '下一个',
@@ -655,11 +676,13 @@ const zh = {
 }
 
 const CSS = `
-.dshl-page { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; padding: 20px 24px; box-sizing: border-box; gap: 12px; overflow: hidden; }
-.dshl-board { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 12px; }
-.dshl-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dshl-page { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; padding: 16px 20px; box-sizing: border-box; gap: 10px; overflow: hidden; }
+.dshl-board { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 10px; }
+.dshl-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dshl-head-logo { display: block; width: 24px; height: 24px; flex: none; object-fit: contain; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-layer-2); }
 .dshl-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dshl-title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dshl-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dshl-new-task { min-height: 34px; padding: 0 14px; font-size: 13px; font-weight: 600; }
 .dshl-subtitle { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dshl-meta { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .dshl-spacer { flex: 1; }
@@ -711,6 +734,8 @@ const CSS = `
 .dshl-settings-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dshl-settings-card-title { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dshl-settings-list { display: flex; flex-direction: column; gap: 8px; }
+.dshl-repo-list { max-height: 220px; overflow: auto; }
+.dshl-repo-pick { cursor: pointer; }
 .dshl-settings-group { display: flex; flex-direction: column; gap: 8px; }
 .dshl-settings-group-head { display: flex; align-items: center; gap: 8px; }
 .dshl-settings-group-title { margin: 0; flex: 1; font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-tertiary); }
@@ -756,10 +781,10 @@ const CSS = `
 .dshl-cycle-state.idle { color: var(--dsw-alias-label-secondary); }
 .dshl-cycle-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
 .dshl-cycle-meta span { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dshl-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-.dshl-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
+.dshl-tabs { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
+.dshl-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
 .dshl-tab:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
-.dshl-tab.active { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-state-success-primary); }
+.dshl-tab.active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); font-weight: 600; }
 .dshl-tab:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
 .dshl-tab-count { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .dshl-review-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; }
@@ -767,7 +792,7 @@ const CSS = `
 .dshl-review-list, .dshl-list { min-height: 0; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
 .dshl-review-section { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dshl-review-section:last-child { border-bottom: none; }
-.dshl-review-section .dshl-row { border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); }
+.dshl-review-section .dshl-row { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); border-radius: 0; }
 .dshl-turn-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
 .dshl-turn-head { display: flex; align-items: center; gap: 8px; }
 .dshl-turn-bundle { display: flex; flex-direction: column; gap: 8px; }
@@ -788,15 +813,16 @@ const CSS = `
 .dshl-transcript-note { margin: 0; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
 .dshl-review-detail { min-height: 0; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
 .dshl-empty-panel { display: flex; align-items: center; justify-content: center; padding: 24px; }
-.dshl-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
+.dshl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center; column-gap: 12px; row-gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
 .dshl-row:last-child { border-bottom: none; }
 .dshl-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dshl-row.selected { background: var(--dsw-alias-bg-layer-3); box-shadow: inset 2px 0 0 var(--dsw-alias-state-success-primary); }
 .dshl-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
-.dshl-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.dshl-row-title { min-width: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dshl-row-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
-.dshl-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dshl-row-top { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dshl-row-title { min-width: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshl-row-meta { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dshl-row-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
+.dshl-row-actions .dshl-btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
 .dshl-source { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; color: var(--dsw-alias-label-tertiary); }
 .dshl-source.linear { color: var(--dsw-alias-state-business-primary); }
 .dshl-source.local { color: var(--dsw-alias-state-success-primary); }
@@ -877,6 +903,9 @@ const CSS = `
 .dshl-modal-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .dshl-modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
 .dshl-modal-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding-top: 4px; }
+.dshl-modal .dshl-input { height: 36px; font-size: 14px; line-height: 22px; }
+.dshl-modal .dshl-textarea { font-size: 14px; line-height: 22px; }
+.dshl-modal-actions .dshl-btn.primary { min-height: 38px; padding: 0 18px; font-size: 14px; font-weight: 600; }
 .dshl-connect { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
 .dshl-connect-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
 .dshl-link-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); }
@@ -923,23 +952,6 @@ const useBoard = () => {
   return { data, error, setError, refresh }
 }
 
-const useConnect = () => {
-  const [state, setState] = React.useState(null)
-  const [error, setError] = React.useState('')
-  const refresh = React.useCallback(() => {
-    fetch(`${API}/connect`)
-      .then(response => (response.ok ? response.json() : null))
-      .then((payload) => {
-        if (payload === null || typeof payload !== 'object') return
-        setState(payload)
-        setError('')
-      })
-      .catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
-  }, [])
-  React.useEffect(() => { refresh() }, [refresh])
-  return { state, error, setError, refresh }
-}
-
 const useDshWorkspaces = () => {
   const subscribe = React.useCallback((listener) => {
     const store = workspacesService?.list
@@ -979,7 +991,9 @@ const cycleWindow = (cycles) => {
   const now = Date.now()
   const current = sorted.find(cycle => cycle.state === 'active')
     ?? sorted.find(cycle => cycleTime(cycle.startsAt) <= now && now < cycleTime(cycle.endsAt))
-    ?? [...sorted].reverse().find(cycle => cycleTime(cycle.startsAt) <= now)
+    // git-bug cycles carry no dates: an undated fallback would pin "Current" to
+    // one arbitrary repository's cycle and hide every other one.
+    ?? [...sorted].reverse().find(cycle => cycle.startsAt !== '' && cycleTime(cycle.startsAt) <= now)
     ?? null
   if (current === null) return { current: null, next: sorted.find(cycle => cycleTime(cycle.startsAt) > now) ?? null }
   const after = current.startsAt === '' ? now : cycleTime(current.startsAt)
@@ -2167,701 +2181,10 @@ function CycleEditModal({ t, cycle, onClose, onSaved }) {
         h('button', { type: 'button', className: 'dshl-btn primary', disabled: busy, onClick: () => { void submit() } }, t('board.save')))))))
 }
 
-function ConnectBoard({ t, board, onConnected }) {
-  const [key, setKey] = React.useState('')
-  const [busy, setBusy] = React.useState(false)
-  const [error, setError] = React.useState('')
-  const submit = async () => {
-    if (key.trim() === '') {
-      setError(t('board.keyRequired'))
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      const payload = await post({ op: 'connect', connectionId: board.connectionId, key })
-      if (payload.ok !== true) {
-        setError(payload.error || t('board.connectionError'))
-        return
-      }
-      setKey('')
-      onConnected()
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return h('div', { className: 'dshl-setup' },
-    h('h2', { className: 'dshl-subtitle' }, t('board.connectBoard')),
-    h('p', { className: 'dshl-note' }, t('board.connectHint')),
-    h('div', { className: 'dshl-inline' },
-      h('input', {
-        className: 'dshl-input',
-        type: 'password',
-        value: key,
-        placeholder: t('connect.keyPlaceholder'),
-        onChange: event => setKey(event.target.value),
-      }),
-      h('button', { type: 'button', className: 'dshl-btn primary', disabled: busy, onClick: () => { void submit() } }, t('connect.button'))),
-    error !== '' ? h('p', { className: 'dshl-error' }, error) : null)
-}
-
-/** Two letters for a connection avatar. */
-const initialsOf = value => {
-  const words = String(value).trim().split(/\s+/).filter(Boolean)
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
-  return (words[0] ?? '?').slice(0, 2).toUpperCase()
-}
-
-/** Stable accent per connection, tinted so the initials stay readable. */
-const AVATAR_COLORS = [
-  'var(--dsw-alias-state-business-primary)',
-  'var(--dsw-alias-state-success-primary)',
-  'var(--dsw-alias-state-warn-primary)',
-  'var(--dsw-alias-state-error-primary)',
-  'var(--dsw-alias-state-done-primary)',
-]
-const avatarColor = value => {
-  let hash = 0
-  for (const character of String(value)) hash = (hash * 31 + character.charCodeAt(0)) % 997
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
-}
-const avatarStyle = value => {
-  const color = avatarColor(value)
-  return {
-    background: `color-mix(in srgb, ${color} 24%, var(--dsw-alias-bg-layer-2))`,
-    color: 'var(--dsw-alias-label-primary)',
-  }
-}
-
-function ConnectionAvatar({ connection, selected, onSelect }) {
-  return h('button', {
-    type: 'button',
-    className: `dshl-avatar-circle dshl-avatar-btn${selected ? ' selected' : ''}`,
-    style: avatarStyle(connection.id),
-    title: connection.name,
-    'aria-label': connection.name,
-    'aria-pressed': selected,
-    onClick: onSelect,
-  }, initialsOf(connection.name))
-}
-
-function ConnectionEditor({ t, connection, busy, onConnect, onDisconnect, onRename, onRemove }) {
-  const [key, setKey] = React.useState('')
-  const [name, setName] = React.useState(connection.name)
-  const connected = connection.keyConfigured === true
-  const viewer = connection.viewer?.name || connection.viewer?.email || 'git-bug'
-  return h('div', { className: 'dshl-settings-card' },
-    h('div', { className: 'dshl-settings-card-head' },
-      h('span', { className: 'dshl-settings-card-title' }, connection.name),
-      h('span', { className: connected ? 'dshl-settings-ok' : 'dshl-settings-note' },
-        connected ? t('board.connectedAs').replace('{name}', viewer) : t('board.notConnected')),
-      h('span', { className: 'dshl-spacer' }),
-      h('span', { className: 'dshl-settings-note' }, `${t('board.projects')}: ${connection.projects?.length ?? 0}`)),
-    connection.error ? h('p', { className: 'dshl-settings-error' }, connection.error) : null,
-    h('div', { className: 'dshl-inline' },
-      h('input', {
-        className: 'dshl-input',
-        value: name,
-        'aria-label': t('board.connectionName'),
-        placeholder: t('board.connectionName'),
-        onChange: event => setName(event.target.value),
-      }),
-      h('button', {
-        type: 'button',
-        className: 'dshl-btn',
-        disabled: busy || name.trim() === '' || name.trim() === connection.name,
-        onClick: () => { void onRename(name) },
-      }, t('board.save'))),
-    h('div', { className: 'dshl-inline' },
-      h('input', {
-        className: 'dshl-input',
-        type: 'password',
-        value: key,
-        placeholder: t('connect.keyPlaceholder'),
-        onChange: event => setKey(event.target.value),
-      }),
-      h('button', {
-        type: 'button',
-        className: 'dshl-btn primary',
-        disabled: busy || key.trim() === '',
-        onClick: async () => {
-          const ok = await onConnect(key)
-          if (ok) setKey('')
-        },
-      }, t('board.setKey'))),
-    h('div', { className: 'dshl-settings-actions' },
-      connected ? h('button', { type: 'button', className: 'dshl-btn', disabled: busy, onClick: onDisconnect }, t('board.disconnect')) : null,
-      h('span', { className: 'dshl-spacer' }),
-      h('button', { type: 'button', className: 'dshl-btn danger', disabled: busy, onClick: onRemove }, t('board.remove'))))
-}
-
-function BoardRow({ t, board, connections, projectsFor, dshWorkspaces, busy, onSave, onRemove, onAddWorkspace, onRemoveWorkspace }) {
-  const [open, setOpen] = React.useState(false)
-  const [adding, setAdding] = React.useState(false)
-  const [name, setName] = React.useState(board.name)
-  const [connectionId, setConnectionId] = React.useState(board.connectionId)
-  const [mode, setMode] = React.useState('new')
-  const [path, setPath] = React.useState('')
-  const [projectId, setProjectId] = React.useState('')
-  const [baseBranch, setBaseBranch] = React.useState('')
-  const [labels, setLabels] = React.useState('')
-  const [editingWorkspace, setEditingWorkspace] = React.useState('')
-  const [workspaceLabels, setWorkspaceLabels] = React.useState('')
-  const [workspaceId, setWorkspaceId] = React.useState('')
-  const projects = projectsFor(connectionId)
-  const existing = (dshWorkspaces.items ?? []).filter(workspace =>
-    !board.workspaces.some(link => link.path === workspace.path))
-  const picked = existing.find(workspace => workspace.workspaceId === workspaceId)
-  const connection = connections.find(candidate => candidate.id === connectionId)
-  const addWorkspace = async () => {
-    const chosenPath = mode === 'new' ? path.trim() : (picked?.path ?? '')
-    if (chosenPath === '') return
-    if (projectId === '') return
-    const ok = await onAddWorkspace({
-      boardId: board.id,
-      workspace: {
-        name: mode === 'existing' ? (picked?.title || '') : '',
-        path: chosenPath,
-        projectId,
-        baseBranch: baseBranch.trim(),
-        labels: labels.split(',').map(label => label.trim()).filter(label => label !== ''),
-      },
-    })
-    if (!ok) return
-    setPath('')
-    setProjectId('')
-    setBaseBranch('')
-    setLabels('')
-    setWorkspaceId('')
-    setAdding(false)
-  }
-  return h('div', { className: 'dshl-row-card' },
-    h('button', {
-      type: 'button',
-      className: 'dshl-row-card-head',
-      'aria-expanded': open,
-      onClick: () => setOpen(value => !value),
-    },
-    h('span', { className: 'dshl-row-card-main' },
-      h('span', { className: 'dshl-row-card-title' }, board.name),
-      h('span', { className: 'dshl-row-card-meta' },
-        connection !== undefined
-          ? h('span', {
-            className: 'dshl-avatar-circle small',
-            style: avatarStyle(connection.id),
-            role: 'img',
-            title: connection.name,
-            'aria-label': connection.name,
-          }, initialsOf(connection.name))
-          : null,
-        t('board.workspaceCount').replace('{count}', String(board.workspaces.length)))),
-    h('span', { className: 'dshl-row-card-caret', 'aria-hidden': true }, open ? '▴' : '▾')),
-    open ? h('div', { className: 'dshl-row-card-body' },
-      h('div', { className: 'dshl-settings-grid' },
-        h('label', { className: 'dshl-field' },
-          h('span', { className: 'dshl-label' }, t('board.boardName')),
-          h('input', { className: 'dshl-input', value: name, onChange: event => setName(event.target.value) })),
-        h('label', { className: 'dshl-field' },
-          h('span', { className: 'dshl-label' }, t('board.connection')),
-          h('select', { className: 'dshl-input', value: connectionId, onChange: event => setConnectionId(event.target.value) },
-            connections.map(connection => h('option', { key: connection.id, value: connection.id }, connection.name))))),
-      h('div', { className: 'dshl-settings-actions' },
-        h('button', {
-          type: 'button',
-          className: 'dshl-btn primary',
-          disabled: busy,
-          onClick: () => onSave({ id: board.id, name, connectionId }),
-        }, t('board.save')),
-        h('span', { className: 'dshl-spacer' }),
-        h('button', { type: 'button', className: 'dshl-btn danger', disabled: busy, onClick: onRemove }, t('board.remove'))),
-      h('div', { className: 'dshl-settings-list' },
-        board.workspaces.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noWorkspaces')) : null,
-        board.workspaces.map(workspace => h('div', { key: workspace.id, className: 'dshl-workspace-row' },
-          h('span', { className: 'dshl-workspace-name' }, workspace.name),
-          editingWorkspace === workspace.id
-            ? h('input', {
-              className: 'dshl-input',
-              value: workspaceLabels,
-              placeholder: t('board.labelsPlaceholder'),
-              onChange: event => setWorkspaceLabels(event.target.value),
-            })
-            : h('span', { className: 'dshl-meta' }, `${workspace.path} · ${workspace.projectId}${workspace.baseBranch === '' ? '' : ` · ${workspace.baseBranch}`}${Array.isArray(workspace.labels) && workspace.labels.length > 0 ? ` · ${workspace.labels.join(', ')}` : ''}`),
-          editingWorkspace === workspace.id
-            ? h('button', {
-              type: 'button',
-              className: 'dshl-btn primary',
-              disabled: busy,
-              onClick: () => {
-                const nextLabels = workspaceLabels.split(',').map(label => label.trim()).filter(label => label !== '')
-                void onSave({
-                  id: board.id,
-                  name,
-                  connectionId,
-                  workspaces: board.workspaces.map(candidate => candidate.id === workspace.id
-                    ? { ...candidate, labels: nextLabels }
-                    : candidate),
-                })
-                setEditingWorkspace('')
-              },
-            }, t('board.save'))
-            : h('button', {
-              type: 'button',
-              className: 'dshl-btn',
-              disabled: busy,
-              onClick: () => {
-                setEditingWorkspace(workspace.id)
-                setWorkspaceLabels(Array.isArray(workspace.labels) ? workspace.labels.join(', ') : '')
-              },
-            }, t('board.edit')),
-          editingWorkspace === workspace.id
-            ? h('button', { type: 'button', className: 'dshl-btn', onClick: () => setEditingWorkspace('') }, t('board.cancel'))
-            : h('button', {
-              type: 'button',
-              className: 'dshl-btn',
-              disabled: busy,
-              onClick: () => onRemoveWorkspace({ boardId: board.id, id: workspace.id }),
-            }, t('board.remove'))))),
-      adding
-        ? h('div', { className: 'dshl-settings-card' },
-          h('div', { className: 'dshl-modes', role: 'group', 'aria-label': t('board.addWorkspace') },
-            h('button', {
-              type: 'button',
-              className: `dshl-btn${mode === 'new' ? ' active' : ''}`,
-              'aria-pressed': mode === 'new',
-              onClick: () => setMode('new'),
-            }, t('board.newWorkspace')),
-            h('button', {
-              type: 'button',
-              className: `dshl-btn${mode === 'existing' ? ' active' : ''}`,
-              'aria-pressed': mode === 'existing',
-              onClick: () => setMode('existing'),
-            }, t('board.existingWorkspace'))),
-          mode === 'new'
-            ? h('div', { className: 'dshl-inline' },
-              h('input', {
-                className: 'dshl-input',
-                value: path,
-                placeholder: '/Users/me/project',
-                onChange: event => setPath(event.target.value),
-              }),
-              h('button', {
-                type: 'button',
-                className: 'dshl-btn',
-                onClick: async () => {
-                  const chosen = await uiWorkspace?.pickDirectory()
-                  if (typeof chosen === 'string') setPath(chosen)
-                },
-              }, t('board.browse')))
-            : h('select', {
-              className: 'dshl-input',
-              value: workspaceId,
-              onChange: event => setWorkspaceId(event.target.value),
-            },
-            h('option', { value: '' }, t('board.chooseWorkspace')),
-            existing.map(workspace => h('option', { key: workspace.workspaceId, value: workspace.workspaceId }, `${workspace.title} — ${workspace.path}`))),
-          h('div', { className: 'dshl-settings-grid' },
-            h('label', { className: 'dshl-field' },
-              h('span', { className: 'dshl-label' }, t('board.project')),
-              h('select', { className: 'dshl-input', value: projectId, onChange: event => setProjectId(event.target.value) },
-                h('option', { value: '' }, t('board.chooseProject')),
-                projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))),
-            h('label', { className: 'dshl-field' },
-              h('span', { className: 'dshl-label' }, t('board.baseBranch')),
-              h('input', { className: 'dshl-input', value: baseBranch, placeholder: 'main', onChange: event => setBaseBranch(event.target.value) })),
-            h('label', { className: 'dshl-field' },
-              h('span', { className: 'dshl-label' }, t('board.labels')),
-              h('input', {
-                className: 'dshl-input',
-                value: labels,
-                placeholder: t('board.labelsPlaceholder'),
-                onChange: event => setLabels(event.target.value),
-              }))),
-          projects.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noProjects')) : null,
-          h('div', { className: 'dshl-settings-actions' },
-            h('button', {
-              type: 'button',
-              className: 'dshl-btn primary',
-              disabled: busy || projectId === '' || (mode === 'new' ? path.trim() === '' : picked === undefined),
-              onClick: () => { void addWorkspace() },
-            }, t('board.add')),
-            h('button', { type: 'button', className: 'dshl-btn', onClick: () => setAdding(false) }, t('board.cancel'))))
-        : h('div', { className: 'dshl-settings-actions' },
-          h('button', { type: 'button', className: 'dshl-btn', onClick: () => setAdding(true) }, t('board.addWorkspace')))) : null)
-}
-
-function AddConnectionForm({ t, busy, onAdd, onCancel }) {
-  const [name, setName] = React.useState('')
-  const [key, setKey] = React.useState('')
-  const [error, setError] = React.useState('')
-  const submit = async () => {
-    if (name.trim() === '') {
-      setError(t('board.nameRequired'))
-      return
-    }
-    const ok = await onAdd({ name: name.trim(), key: key.trim() })
-    if (ok) {
-      setName('')
-      setKey('')
-    }
-  }
-  return h('div', { className: 'dshl-settings-card' },
-    h('div', { className: 'dshl-settings-grid' },
-      h('label', { className: 'dshl-field' },
-        h('span', { className: 'dshl-label' }, t('board.connectionName')),
-        h('input', { className: 'dshl-input', value: name, onChange: event => setName(event.target.value) })),
-      h('label', { className: 'dshl-field' },
-        h('span', { className: 'dshl-label' }, t('board.apiKey')),
-        h('input', {
-          className: 'dshl-input',
-          type: 'password',
-          value: key,
-          placeholder: t('connect.keyPlaceholder'),
-          onChange: event => setKey(event.target.value),
-        }))),
-    error !== '' ? h('p', { className: 'dshl-error' }, error) : null,
-    h('div', { className: 'dshl-settings-actions' },
-      h('button', { type: 'button', className: 'dshl-btn primary', disabled: busy, onClick: () => { void submit() } }, t('board.add')),
-      h('button', { type: 'button', className: 'dshl-btn', onClick: onCancel }, t('board.cancel'))))
-}
-
-function AddBoardForm({ t, connections, busy, onAdd, onCancel }) {
-  const [name, setName] = React.useState('')
-  const [connectionId, setConnectionId] = React.useState(connections[0]?.id ?? '')
-  const [error, setError] = React.useState('')
-  const submit = async () => {
-    if (name.trim() === '') {
-      setError(t('board.nameRequired'))
-      return
-    }
-    if (connectionId === '') {
-      setError(t('board.connectionRequired'))
-      return
-    }
-    const ok = await onAdd({ name: name.trim(), connectionId })
-    if (ok) setName('')
-  }
-  return h('div', { className: 'dshl-settings-card' },
-    h('div', { className: 'dshl-settings-grid' },
-      h('label', { className: 'dshl-field' },
-        h('span', { className: 'dshl-label' }, t('board.boardName')),
-        h('input', { className: 'dshl-input', value: name, onChange: event => setName(event.target.value) })),
-      h('label', { className: 'dshl-field' },
-        h('span', { className: 'dshl-label' }, t('board.connection')),
-        h('select', {
-          className: 'dshl-input',
-          value: connectionId,
-          onChange: event => setConnectionId(event.target.value),
-        },
-        h('option', { value: '' }, t('board.connectionRequired')),
-        connections.map(connection => h('option', { key: connection.id, value: connection.id }, connection.name))))),
-    error !== '' ? h('p', { className: 'dshl-error' }, error) : null,
-    h('div', { className: 'dshl-settings-actions' },
-      h('button', { type: 'button', className: 'dshl-btn primary', disabled: busy, onClick: () => { void submit() } }, t('board.add')),
-      h('button', { type: 'button', className: 'dshl-btn', onClick: onCancel }, t('board.cancel'))))
-}
-
-function GeneralForm({ t, config, busy, onSave }) {
-  const [draft, setDraft] = React.useState({
-    pollIntervalMs: config.pollIntervalMs,
-    promptTemplate: config.promptTemplate,
-  })
-  const update = patch => setDraft(current => ({ ...current, ...patch }))
-  return h('div', { className: 'dshl-settings-card' },
-    h('div', { className: 'dshl-settings-grid' },
-      h('label', { className: 'dshl-field' },
-        h('span', { className: 'dshl-label' }, t('board.poll')),
-        h('input', {
-          className: 'dshl-input',
-          type: 'number',
-          min: 15,
-          value: Math.round(draft.pollIntervalMs / 1000),
-          onChange: event => update({ pollIntervalMs: Number(event.target.value) * 1000 }),
-        }))),
-    h('label', { className: 'dshl-field' },
-      h('span', { className: 'dshl-label' }, t('board.prompt')),
-      h('span', { className: 'dshl-hint' }, t('board.promptHint')),
-      h('textarea', {
-        className: 'dshl-textarea',
-        value: draft.promptTemplate,
-        onChange: event => update({ promptTemplate: event.target.value }),
-      })),
-    h('div', { className: 'dshl-settings-actions' },
-      h('button', {
-        type: 'button',
-        className: 'dshl-btn primary',
-        disabled: busy,
-        onClick: () => onSave({
-          pollIntervalMs: draft.pollIntervalMs,
-          promptTemplate: draft.promptTemplate,
-        }),
-      }, t('board.save'))))
-}
-
-function SettingsModal({ t, data, onClose, onChanged }) {
-  const { state: connectState, error: connectError, refresh: refreshConnect } = useConnect()
-  const dshWorkspaces = useDshWorkspaces()
-  const [tab, setTab] = React.useState('setup')
-  const [busy, setBusy] = React.useState(false)
-  const [notice, setNotice] = React.useState('')
-  const [error, setError] = React.useState('')
-  const [addingConnection, setAddingConnection] = React.useState(false)
-  const [openConnectionId, setOpenConnectionId] = React.useState(null)
-  const [addingBoard, setAddingBoard] = React.useState(false)
-  const [confirm, setConfirm] = React.useState(null)
-
-  React.useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  const connections = connectState?.connections ?? data?.connections ?? []
-  const boards = data?.boards ?? []
-  const openConnection = connections.find(connection => connection.id === openConnectionId) ?? null
-  const projectsFor = connectionId => connections.find(connection => connection.id === connectionId)?.projects ?? []
-
-  const run = async (body, message) => {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const payload = await post(body)
-      if (payload.ok !== true) {
-        setError(payload.error || t('board.actionError'))
-        return null
-      }
-      refreshConnect()
-      onChanged()
-      if (message !== undefined) setNotice(message)
-      return payload
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-      return null
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const addConnection = async input => {
-    const payload = await run({ op: 'addConnection', connection: input }, t('board.connectionAdded'))
-    if (payload !== null) setAddingConnection(false)
-    return payload !== null
-  }
-
-  const addBoard = async input => {
-    const payload = await run({ op: 'addBoard', board: input }, t('board.boardAdded'))
-    if (payload !== null) setAddingBoard(false)
-    return payload !== null
-  }
-
-  const ask = (message, action) => setConfirm({ message, action })
-
-  const tabButton = (key, label) => h('button', {
-    type: 'button',
-    className: `dshl-tab${tab === key ? ' active' : ''}`,
-    'aria-pressed': tab === key,
-    onClick: () => setTab(key),
-  }, label)
-
-  return h('div', {
-    className: 'dshl-modal-backdrop',
-    role: 'presentation',
-    onClick: onClose,
-  },
-  h('div', {
-    className: 'dshl-modal dshl-settings-modal',
-    role: 'dialog',
-    'aria-modal': 'true',
-    'aria-label': t('board.settingsTitle'),
-    tabIndex: -1,
-    autoFocus: true,
-    onKeyDown: event => trapFocus(event, event.currentTarget),
-    onClick: event => event.stopPropagation(),
-  },
-  h('div', { className: 'dshl-modal-head' },
-    h('div', { className: 'dshl-modal-heading' },
-      h('h2', { className: 'dshl-modal-title' }, t('board.settingsTitle'))),
-    h('button', { type: 'button', className: 'dshl-btn', onClick: onClose }, t('board.close'))),
-  h('div', { className: 'dshl-modal-body' },
-    h('div', { className: 'dshl-settings-tabs', role: 'group', 'aria-label': t('board.settingsTitle') },
-      tabButton('setup', t('board.connectionsAndBoards')),
-      tabButton('general', t('board.general'))),
-    error !== '' ? h('p', { className: 'dshl-error' }, error) : null,
-    connectError !== '' ? h('p', { className: 'dshl-error' }, connectError) : null,
-    notice !== '' ? h('p', { className: 'dshl-ok' }, notice) : null,
-    confirm !== null
-      ? h('div', { className: 'dshl-confirm', role: 'alertdialog' },
-        h('span', null, confirm.message),
-        h('button', {
-          type: 'button',
-          className: 'dshl-btn danger',
-          disabled: busy,
-          onClick: () => {
-            const action = confirm.action
-            setConfirm(null)
-            action()
-          },
-        }, t('board.confirm')),
-        h('button', { type: 'button', className: 'dshl-btn', onClick: () => setConfirm(null) }, t('board.cancel')))
-      : null,
-    tab === 'setup'
-      ? h('div', { className: 'dshl-settings-list' },
-        h('section', { className: 'dshl-settings-group' },
-          h('div', { className: 'dshl-settings-group-head' },
-            h('h3', { className: 'dshl-settings-group-title' }, t('board.connections'))),
-          h('div', { className: 'dshl-avatar-row' },
-            connections.map(connection => h(ConnectionAvatar, {
-              key: connection.id,
-              connection,
-              selected: openConnectionId === connection.id,
-              onSelect: () => setOpenConnectionId(current => current === connection.id ? null : connection.id),
-            })),
-            h('button', {
-              type: 'button',
-              className: `dshl-avatar-circle dshl-avatar-btn dshl-avatar-add${addingConnection ? ' selected' : ''}`,
-              title: addingConnection ? t('board.cancel') : t('board.addConnection'),
-              'aria-label': addingConnection ? t('board.cancel') : t('board.addConnection'),
-              'aria-expanded': addingConnection,
-              onClick: () => setAddingConnection(value => !value),
-            }, addingConnection ? '×' : '+')),
-          connections.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noConnections')) : null,
-          openConnection !== null ? h(ConnectionEditor, {
-            key: openConnection.id,
-            t,
-            connection: openConnection,
-            busy,
-            onConnect: key => run({ op: 'connect', connectionId: openConnection.id, key }, t('board.saved')),
-            onDisconnect: () => { void run({ op: 'disconnect', connectionId: openConnection.id }, t('board.saved')) },
-            onRename: name => { void run({ op: 'saveConnection', connection: { id: openConnection.id, name } }, t('board.saved')) },
-            onRemove: () => ask(
-              t('board.removeConnectionConfirm').replace('{name}', openConnection.name),
-              () => { void run({ op: 'removeConnection', id: openConnection.id }, t('board.connectionRemoved')) },
-            ),
-          }) : null,
-          addingConnection ? h(AddConnectionForm, {
-            t,
-            busy,
-            onAdd: addConnection,
-            onCancel: () => setAddingConnection(false),
-          }) : null),
-        h('section', { className: 'dshl-settings-group' },
-          h('div', { className: 'dshl-settings-group-head' },
-            h('h3', { className: 'dshl-settings-group-title' }, t('board.boards')),
-            h('button', {
-              type: 'button',
-              className: 'dshl-btn',
-              onClick: () => setAddingBoard(value => !value),
-            }, addingBoard ? t('board.cancel') : `+ ${t('board.newBoard')}`)),
-          boards.length === 0 ? h('p', { className: 'dshl-settings-note' }, t('board.noBoards')) : null,
-          boards.map(board => h(BoardRow, {
-            key: board.id,
-            t,
-            board,
-            connections,
-            projectsFor,
-            dshWorkspaces,
-            busy,
-            onSave: input => { void run({ op: 'saveBoard', board: input }, t('board.saved')) },
-            onRemove: () => ask(
-              t('board.removeBoardConfirm').replace('{name}', board.name),
-              () => { void run({ op: 'removeBoard', id: board.id }, t('board.boardRemoved')) },
-            ),
-            onAddWorkspace: input => run({ op: 'addWorkspace', ...input }, t('board.workspaceAdded')),
-            onRemoveWorkspace: input => ask(
-              t('board.removeWorkspaceConfirm').replace('{name}', board.name),
-              () => { void run({ op: 'removeWorkspace', ...input }, t('board.workspaceRemoved')) },
-            ),
-          })),
-          addingBoard ? h(AddBoardForm, {
-            t,
-            connections,
-            busy,
-            onAdd: addBoard,
-            onCancel: () => setAddingBoard(false),
-          }) : null))
-      : h(GeneralForm, {
-        t,
-        config: data?.config ?? { autoStart: true, maxParallel: 3, pollIntervalMs: 60000, promptTemplate: '' },
-        busy,
-        onSave: input => { void run({ op: 'saveConfig', config: input }, t('board.settingsSaved')) },
-      }))))
-}
-
-function BoardSwitcher({ boards, selected, onSelect, t }) {
-  const [open, setOpen] = React.useState(false)
-  const root = React.useRef(null)
-  const trigger = React.useRef(null)
-  const menu = React.useRef(null)
-  const items = () => Array.from(menu.current?.querySelectorAll('[role="menuitemradio"]') ?? [])
-  React.useEffect(() => {
-    if (!open) return
-    const onPointer = (event) => {
-      if (root.current !== null && !root.current.contains(event.target)) setOpen(false)
-    }
-    const onKey = (event) => {
-      if (event.key !== 'Escape') return
-      setOpen(false)
-      trigger.current?.focus()
-    }
-    document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey)
-    const checked = items().find(item => item.getAttribute('aria-checked') === 'true')
-    ;(checked ?? items()[0])?.focus()
-    return () => {
-      document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-  const onMenuKey = (event) => {
-    const list = items()
-    if (list.length === 0) return
-    const index = list.indexOf(document.activeElement)
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      const step = event.key === 'ArrowDown' ? 1 : -1
-      list[(index + step + list.length) % list.length]?.focus()
-    } else if (event.key === 'Home' || event.key === 'End') {
-      event.preventDefault()
-      list[event.key === 'Home' ? 0 : list.length - 1]?.focus()
-    }
-  }
-  const name = selected?.name ?? t('board.board')
-  const initial = (Array.from(name.trim())[0] ?? '?').toUpperCase()
-  return h('div', { className: 'dshl-switcher', ref: root },
-    h('button', {
-      type: 'button',
-      ref: trigger,
-      className: 'dshl-identity',
-      'aria-haspopup': 'menu',
-      'aria-expanded': open ? 'true' : 'false',
-      title: t('board.changeBoard'),
-      onClick: () => setOpen(value => !value),
-    },
-    h('span', { className: 'dshl-avatar', 'aria-hidden': true }, initial),
-    h('span', { className: 'dshl-identity-name' }, name),
-    h('svg', {
-      className: 'dshl-identity-caret', viewBox: '0 0 12 12', width: 12, height: 12,
-      fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true,
-    }, h('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
-    open ? h('div', { className: 'dshl-menu', role: 'menu', ref: menu, 'aria-label': t('board.board'), onKeyDown: onMenuKey },
-      boards.map(board => h('button', {
-        key: board.id,
-        type: 'button',
-        role: 'menuitemradio',
-        'aria-checked': board.id === selected?.id ? 'true' : 'false',
-        className: 'dshl-menu-item',
-        onClick: () => { setOpen(false); trigger.current?.focus(); onSelect(board.id) },
-      },
-      h('span', { className: 'dshl-menu-check', 'aria-hidden': true }, board.id === selected?.id ? '✓' : ''),
-      h('span', { className: 'dshl-identity-name' }, board.name)))) : null)
-}
-
 function Board({ t, useSessionStatus }) {
   const { data, error, setError, refresh } = useBoard()
   const [busy, setBusy] = React.useState(false)
-  const [tab, setTab] = React.useState('review')
+  const [tab, setTab] = React.useState('queue')
   const [cycleId, setCycleId] = React.useState('all')
   const [cycleTouched, setCycleTouched] = React.useState(false)
   const [selectedId, setSelectedId] = React.useState(null)
@@ -2886,19 +2209,24 @@ function Board({ t, useSessionStatus }) {
   const cycles = data?.cycles ?? []
   const turns = data?.turns ?? []
   const boards = data?.boards ?? []
-  const [selectedBoardId, setSelectedBoardId] = React.useState(() => {
-    try {
-      return window.localStorage.getItem('dsh-workspace-board:board') ?? ''
-    } catch {
-      return ''
-    }
-  })
-  const [settingsOpen, setSettingsOpen] = React.useState(false)
-  const selectedBoard = boards.find(board => board.id === selectedBoardId) ?? boards[0] ?? null
+  const dshWorkspaces = useDshWorkspaces()
+  const [workspaceFilter, setWorkspaceFilter] = React.useState('all')
+  const [groupByWorkspace, setGroupByWorkspace] = React.useState(false)
+  // One board: every scanned repository belongs to it.
+  const selectedBoard = boards[0] ?? null
   const boardTasks = selectedBoard === null ? [] : tasks.filter(task => task.board_id === selectedBoard.id)
   const boardCycles = selectedBoard === null ? [] : cycles.filter(cycle => cycle.boardId === selectedBoard.id)
   const boardTurns = selectedBoard === null ? [] : turns.filter(turn => turn.boardId === selectedBoard.id)
   const workspaces = selectedBoard?.workspaces ?? []
+  const projectLogos = useProjectLogos()
+  // One project avatar only when the top bar names one project: a filtered
+  // workspace, or the sole workspace on the board.
+  const headerWorkspace = workspaceFilter !== 'all'
+    ? workspaces.find(workspace => workspace.id === workspaceFilter)
+    : workspaces.length === 1 ? workspaces[0] : undefined
+  const headerLogo = headerWorkspace === undefined
+    ? undefined
+    : logoOf(projectLogos, headerWorkspace.path, headerWorkspace.name)
   const selectedCycle = cycleId === 'all' ? null : (boardCycles.find(cycle => cycle.id === cycleId) ?? null)
   const activeCycle = boardCycles.find(cycle => cycle.state === 'active') ?? null
   const workingCycle = selectedCycle ?? activeCycle
@@ -2911,7 +2239,8 @@ function Board({ t, useSessionStatus }) {
   const turnPaused = latestTurn !== null && latestTurn.state === 'paused'
   const { current: currentCycle, next: nextCycle } = cycleWindow(boardCycles)
   const headCycle = selectedCycle ?? activeCycle
-  const filteredAll = cycleId === 'all' ? boardTasks : boardTasks.filter(task => task.cycle_id === cycleId)
+  const scoped = cycleId === 'all' ? boardTasks : boardTasks.filter(task => task.cycle_id === cycleId)
+  const filteredAll = workspaceFilter === 'all' ? scoped : scoped.filter(task => task.workspace_id === workspaceFilter)
   const filtered = filteredAll.filter(task => task.archived_at === '')
   const archiveTasks = filteredAll.filter(task => task.archived_at !== '')
   const approvalTasks = filtered.filter(task => task.status === 'pending_approval')
@@ -2946,32 +2275,41 @@ function Board({ t, useSessionStatus }) {
     milestones.push({ id: task.milestone_id, name: task.milestone_name, targetDate: task.milestone_target_date })
   }
   const needsSetup = data !== null && boards.length === 0
-  const needsConnect = selectedBoard !== null && selectedBoard.keyConfigured !== true
   const sessionStatusOf = task => task.session_id === null || statuses === null || statuses === undefined
     ? undefined
     : statuses.get(task.session_id)
 
   React.useEffect(() => {
-    if (data === null || boards.length === 0) return
-    if (!boards.some(board => board.id === selectedBoardId)) setSelectedBoardId(boards[0].id)
-  }, [data, boards, selectedBoardId])
+    if (workspaceFilter !== 'all' && !workspaces.some(workspace => workspace.id === workspaceFilter)) setWorkspaceFilter('all')
+  }, [workspaces, workspaceFilter])
 
-  React.useEffect(() => {
-    if (selectedBoard === null) return
-    try {
-      window.localStorage.setItem('dsh-workspace-board:board', selectedBoard.id)
-    } catch {
-      // Storage can be unavailable; the selection still works for this session.
+  /** Render every task, or one section per workspace when grouping is on. */
+  const groupedRows = (list, render) => {
+    if (!groupByWorkspace) return list.map(render)
+    const groups = new Map()
+    for (const task of list) {
+      const name = task.workspaceName || t('board.queueStatus.unassigned')
+      if (!groups.has(name)) groups.set(name, [])
+      groups.get(name).push(task)
     }
-  }, [selectedBoard?.id])
+    return [...groups].map(([name, group]) => h('section', { key: name, className: 'dshl-review-section' },
+      h('h3', { className: 'dshl-section-title' }, name),
+      group.map(render)))
+  }
 
-  React.useEffect(() => {
-    setCycleId('all')
-    setCycleTouched(false)
-    setSelectedId(null)
-    setSessionView(null)
-    setAutoSelected(false)
-  }, [selectedBoard?.id])
+  const scan = async () => {
+    const paths = (dshWorkspaces.items ?? [])
+      .map(workspace => workspace.path)
+      .filter(path => typeof path === 'string' && path !== '')
+    const payload = await act({ op: 'scanWorkspaces', paths })
+    if (payload?.ok !== true) return
+    setNotice([
+      t('board.scanned').replace('{count}', String(payload.added ?? 0)),
+      ...(Array.isArray(payload.errors) && payload.errors.length > 0
+        ? [t('board.scanFailed').replace('{count}', String(payload.errors.length))]
+        : []),
+    ].join(' '))
+  }
 
   React.useEffect(() => {
     if (data === null || cycleTouched) return
@@ -3294,6 +2632,15 @@ function Board({ t, useSessionStatus }) {
 
   return h('div', { className: 'dshl-page' },
     h('div', { className: 'dshl-head' },
+      headerLogo === undefined
+        ? null
+        : h('img', {
+            className: 'dshl-head-logo',
+            src: headerLogo,
+            alt: headerWorkspace?.name ?? '',
+            width: 24,
+            height: 24,
+          }),
       h('div', { className: 'dshl-heading' },
         h('h1', { className: 'dshl-title' }, t('board.title')),
         h('span', { className: 'dshl-meta' }, data?.lastSync ? t('board.lastSync').replace('{time}', formatDate(data.lastSync)) : t('board.never'))),
@@ -3301,26 +2648,21 @@ function Board({ t, useSessionStatus }) {
       h('button', {
         type: 'button',
         className: 'dshl-btn',
-        onClick: () => setSettingsOpen(true),
-      }, t('board.settings')),
+        disabled: busy,
+        onClick: () => { void scan() },
+      }, t('board.scanWorkspaces')),
       h('button', {
         type: 'button',
         className: 'dshl-btn',
-        disabled: busy || data === null || needsSetup || needsConnect,
+        disabled: busy || data === null || needsSetup,
         onClick: () => { void act({ op: 'sync' }) },
       }, data?.syncing === true ? t('board.syncing') : t('board.sync')),
       h('button', {
         type: 'button',
         className: 'dshl-btn',
-        disabled: busy || data === null || needsSetup || needsConnect,
+        disabled: busy || data === null || needsSetup,
         onClick: () => setConfirm({ kind: 'forceSync', message: t('board.forceSyncConfirm') }),
       }, t('board.forceSync')),
-      h('button', {
-        type: 'button',
-        className: 'dshl-btn',
-        disabled: busy || data === null || needsSetup || needsConnect,
-        onClick: () => setCreating(true),
-      }, t('board.newTask')),
       h('button', {
         type: 'button',
         className: 'dshl-btn danger',
@@ -3329,9 +2671,14 @@ function Board({ t, useSessionStatus }) {
           kind: 'clearDone',
           message: t('board.clearDoneConfirm').replace('{count}', String(doneTasks.length)),
         }),
-      }, t('board.clearDone'))),
+      }, t('board.clearDone')),
+      h('button', {
+        type: 'button',
+        className: 'dshl-btn primary dshl-new-task',
+        disabled: busy || data === null || needsSetup,
+        onClick: () => setCreating(true),
+      }, h('span', { 'aria-hidden': true }, '+'), t('board.newTask'))),
     boards.length === 0 ? null : h('div', { className: 'dshl-toolbar' },
-      h(BoardSwitcher, { boards, selected: selectedBoard, onSelect: setSelectedBoardId, t }),
       cycleId === 'all'
         ? h('span', { className: 'dshl-head-cycle' }, h('span', { className: 'dshl-head-cycle-name' }, t('board.allCycles')))
         : headCycle === null ? null : h('span', { className: 'dshl-head-cycle' },
@@ -3358,11 +2705,26 @@ function Board({ t, useSessionStatus }) {
         disabled: busy,
         onClick: () => askCycle('merge'),
       }, t('board.cycleMerge'))),
-    boards.length === 0 || needsConnect ? null : h('div', { className: 'dshl-filter-chips', role: 'group', 'aria-label': t('board.cycleFilter') },
+    boards.length === 0 ? null : h('div', { className: 'dshl-filter-chips', role: 'group', 'aria-label': t('board.cycleFilter') },
       h('span', { className: 'dshl-filter-label' }, t('board.cycleFilter')),
       cycleChip('all', t('board.allCycles')),
       currentCycle === null ? null : cycleChip(currentCycle.id, `${t('board.currentCycle')} · ${cycleLabel(currentCycle, t)}`, cycleRange(currentCycle)),
       nextCycle === null ? null : cycleChip(nextCycle.id, `${t('board.nextCycle')} · ${cycleLabel(nextCycle, t)}`, cycleRange(nextCycle))),
+    workspaces.length === 0 ? null : h('div', { className: 'dshl-filter-chips', role: 'group', 'aria-label': t('board.workspaceFilter') },
+      h('span', { className: 'dshl-filter-label' }, t('board.workspaceFilter')),
+      h('select', {
+        className: 'dshl-select',
+        value: workspaceFilter,
+        onChange: (event) => { setWorkspaceFilter(event.target.value); setSelectedId(null) },
+      },
+      h('option', { value: 'all' }, t('board.allWorkspaces')),
+      workspaces.map(workspace => h('option', { key: workspace.id, value: workspace.id }, workspace.name))),
+      h('button', {
+        type: 'button',
+        className: 'dshl-filter-chip',
+        'aria-pressed': groupByWorkspace ? 'true' : 'false',
+        onClick: () => setGroupByWorkspace(value => !value),
+      }, t('board.groupWorkspace'))),
     error !== '' ? h('p', { className: 'dshl-error' }, error) : null,
     data !== null && data.lastError ? h('p', { className: 'dshl-error' }, data.lastError) : null,
     notice !== '' ? h('p', { className: 'dshl-ok' }, notice) : null,
@@ -3374,10 +2736,8 @@ function Board({ t, useSessionStatus }) {
         ? h('div', { className: 'dshl-setup' },
           h('h2', { className: 'dshl-subtitle' }, t('board.setup')),
           h('p', { className: 'dshl-note' }, t('board.setupHint')),
-          h('button', { type: 'button', className: 'dshl-btn primary', onClick: () => setSettingsOpen(true) }, t('board.openSettings')))
-        : needsConnect
-          ? h(ConnectBoard, { t, board: selectedBoard, onConnected: refresh })
-          : h('div', { className: 'dshl-board' },
+          h('button', { type: 'button', className: 'dshl-btn primary', disabled: busy, onClick: () => { void scan() } }, t('board.scanWorkspaces')))
+        : h('div', { className: 'dshl-board' },
           selectedCycle === null
             ? h('p', { className: 'dshl-note' }, activeCycle === null ? t('board.noActiveCycle') : `${t('board.activeCycle')}: ${cycleLabel(activeCycle, t)}`)
             : h('div', { className: 'dshl-cycle-meta' },
@@ -3405,7 +2765,7 @@ function Board({ t, useSessionStatus }) {
                     h('h3', { className: 'dshl-section-title' }, t('board.reviewSections.approval')),
                     approvalTasks.length === 0
                       ? h('p', { className: 'dshl-note' }, t('board.noApprovalTasks'))
-                      : approvalTasks.map(task => h(ReviewRow, {
+                      : groupedRows(approvalTasks, task => h(ReviewRow, {
                         key: task.id,
                         task,
                         selected: selectedId === task.id,
@@ -3424,7 +2784,7 @@ function Board({ t, useSessionStatus }) {
                     h('h3', { className: 'dshl-section-title' }, t('board.reviewSections.work')),
                     reviewTasks.length === 0
                       ? h('p', { className: 'dshl-note' }, t('board.noReviewTasks'))
-                      : reviewTasks.map(task => h(ReviewRow, {
+                      : groupedRows(reviewTasks, task => h(ReviewRow, {
                         key: task.id,
                         task,
                         selected: selectedId === task.id,
@@ -3505,7 +2865,7 @@ function Board({ t, useSessionStatus }) {
                       h('span', { className: 'dshl-meta' }, t('board.queueOutsideHint'))),
                     queueTasks.length === 0
                       ? empty(t('board.queueEmpty'), t('board.queueHint'))
-                      : queueTasks.map(task => h(QueueRow, {
+                      : groupedRows(queueTasks, task => h(QueueRow, {
                         key: task.id,
                         task,
                         t,
@@ -3527,7 +2887,7 @@ function Board({ t, useSessionStatus }) {
                   : tab === 'done'
                     ? (doneTasks.length === 0
                       ? empty(t('board.doneEmpty'), t('board.doneHint'))
-                      : doneTasks.map(task => h(DoneRow, {
+                      : groupedRows(doneTasks, task => h(DoneRow, {
                         key: task.id,
                         task,
                         t,
@@ -3540,7 +2900,7 @@ function Board({ t, useSessionStatus }) {
                       })))
                     : (archiveTasks.length === 0
                       ? empty(t('board.archiveEmpty'), t('board.archiveHint'))
-                      : archiveTasks.map(task => h(ArchiveRow, {
+                      : groupedRows(archiveTasks, task => h(ArchiveRow, {
                         key: task.id,
                         task,
                         t,
@@ -3612,14 +2972,6 @@ function Board({ t, useSessionStatus }) {
         cycle: selectedCycle,
         onClose: () => setEditingCycle(false),
         onSaved: () => { setEditingCycle(false); setNotice(t('board.cycleUpdated')); refresh() },
-      })
-      : null,
-    settingsOpen
-      ? h(SettingsModal, {
-        t,
-        data,
-        onClose: () => setSettingsOpen(false),
-        onChanged: refresh,
       })
       : null,
     diffModalTask !== null

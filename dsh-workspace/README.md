@@ -9,9 +9,11 @@ Git split, editor tabs, and a git-bug issue board in one self-contained plugin.
 - **Issues tab** — git-bug issues for the focused repository: list/kanban, labels, cycles as `cycle:<name>`, comments, and **Start AI**, which creates `.worktrees/issue-<short>` on `issue-<short>` and starts a Session there.
 - **Board** (`src/board-host.ts`, `src/board-client.ts`) — the dsh-linear board UI on a git-bug data source: Review / Queue / Done / Archive, cycles, turns, per-task worktrees, review diffs, and the `workspace_task` agent tool.
 
+An uploaded dsh-enhance workspace logo also renders in the Git split header and the board top bar (board: only when one workspace is selected, or the board has one).
+
 ## Data
 
-- One board lists one or more repositories. Each workspace row's `path` is the repository; one git-bug store per repository.
+- One board lists every scanned repository. Each workspace row's `path` is the repository; one git-bug store per repository.
 - `cycle:<name>`, `points:<n>`, `milestone:<x>` are git-bug labels, so `git bug` sees the same values. Nothing else is invented: title, body, comments, labels and open/closed status come from git-bug.
 - Tasks and turns live in `board.db` (SQLite). Settings live in `board.json`; both sit beside the plugin and are gitignored.
 
@@ -33,7 +35,7 @@ Git split, editor tabs, and a git-bug issue board in one self-contained plugin.
 ## Setup
 
 1. Restart the app after enabling the plugin: Host modules are not watched.
-2. Open the board's **Settings**, add a repository (a path with a `git-bug` store), then a board linked to that folder.
+2. Open the board and press **Scan all workspaces**. Every git repository under a Desktop workspace lands on the single board and its git-bug issues are imported.
 3. Open a Session in a Git repository: the conversation splits and the Issues tab uses the same repository.
 
 ## Verify

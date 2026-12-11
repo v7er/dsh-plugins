@@ -12,8 +12,9 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { parseNameStatusZ, parseNumstatZ, parseRefs, parseStatusEntries, safeJoin, withinRoot, type GitRefName } from './git-tree.ts'
+import { cycleLabel, nextCycles } from './cycle.ts'
 
-import { apply as applyBoard } from './board-host.ts'
+import { apply as applyBoard, syncBoardNow } from './board-host.ts'
 
 export const name = '@local/dsh-workspace'
 export const inject = ['webServer', 'tools']
@@ -317,15 +318,6 @@ async function listIssues(root: string): Promise<IssueRow[]> {
 }
 
 /**
- * The cycle every issue belongs to. git-bug has no custom fields, so the cycle
- * is one label: `cycle:<year>-<month>`.
- */
-function cycleLabel(): string {
-  const now = new Date()
-  return `cycle:${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
-
-/**
  * Give the current cycle label to every issue that has no cycle label yet, and
  * return the list as the client will read it.
  *
@@ -362,9 +354,6 @@ function metadataOf(rows: IssueRow[]): { cycle: string; cycles: string[]; labels
     .sort((left, right) => right.localeCompare(left))
   return { cycle: cycleLabel().slice('cycle:'.length), cycles, labels }
 }
-
-/** A cycle name: the part after a cycle label prefix. */
-const CYCLE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
 
 /** Any git-bug label the pane may write. */
 const LABEL_VALUE = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,79}$/
@@ -1187,6 +1176,7 @@ export function apply(ctx: any, config: any = {}) {
             available: true,
             user: await ensureGitBugUser(root),
             cycle: meta.cycle,
+            cycleNext: nextCycles(8),
             cycles: meta.cycles,
             labels: meta.labels,
             issues: rows,
@@ -1207,22 +1197,12 @@ export function apply(ctx: any, config: any = {}) {
         if (op === 'new') {
           const title = text(body.title, 200)
           const message = text(body.message, 100_000)
-          const cycle = text(body.cycle, 40)
           if (title === '') throw new Error('title is required')
-          if (cycle !== '' && !CYCLE_VALUE.test(cycle)) throw new Error('invalid cycle name')
           await ensureGitBugUser(root)
-          const output = await runGitBug(root, message === ''
+          await runGitBug(root, message === ''
             ? ['bug', 'new', '-t', title, '--non-interactive']
             : ['bug', 'new', '-t', title, '-m', message, '--non-interactive'])
-          // Name the issue's cycle now; the list read below fills the rest.
-          const created = /^([0-9a-f]{6,64})\s+created/m.exec(output)?.[1]
-          if (created !== undefined && cycle !== '') {
-            try {
-              await runGitBug(root, ['bug', 'label', 'new', created, 'cycle:' + cycle])
-            } catch {
-              // The label is not worth failing the issue for.
-            }
-          }
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issues: await readIssues(root) })
           return
         }
@@ -1232,6 +1212,7 @@ export function apply(ctx: any, config: any = {}) {
           if (title === '') throw new Error('title is required')
           await ensureGitBugUser(root)
           await runGitBug(root, ['bug', 'title', 'edit', issueId, '-t', title, '--non-interactive'])
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }
@@ -1243,6 +1224,7 @@ export function apply(ctx: any, config: any = {}) {
           await ensureGitBugUser(root)
           if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
           await runGitBug(root, ['bug', 'comment', 'edit', commentId, '-m', message, '--non-interactive'])
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }
@@ -1265,6 +1247,7 @@ export function apply(ctx: any, config: any = {}) {
             }
           }
           await runGitBug(root, ['bug', 'label', body.action === 'add' ? 'new' : 'rm', issueId, label])
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }
@@ -1320,7 +1303,16 @@ export function apply(ctx: any, config: any = {}) {
           if (message === '') throw new Error('message is required')
           await ensureGitBugUser(root)
           await runGitBug(root, ['bug', 'comment', 'new', issueId, '-m', message, '--non-interactive'])
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
+          return
+        }
+        if (op === 'delete') {
+          if (!ISSUE_ID.test(issueId)) throw new Error('invalid issue id')
+          await ensureGitBugUser(root)
+          await runGitBug(root, ['bug', 'rm', issueId])
+          syncBoardNow()
+          sendJson(res, 200, { ok: true, issues: await readIssues(root) })
           return
         }
         if (op === 'status') {
@@ -1328,6 +1320,7 @@ export function apply(ctx: any, config: any = {}) {
           if (body.status !== 'open' && body.status !== 'closed') throw new Error('status must be open or closed')
           await ensureGitBugUser(root)
           await runGitBug(root, ['bug', 'status', body.status === 'closed' ? 'close' : 'open', issueId])
+          syncBoardNow()
           sendJson(res, 200, { ok: true, issue: await showIssue(root, issueId) })
           return
         }

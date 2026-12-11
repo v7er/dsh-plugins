@@ -10,6 +10,7 @@ import { buildGraph } from './git-graph'
 import { buildFileTree, rangeKeys, type GitTreeNode } from './git-file-tree'
 import { highlightHtml, highlightLines, type HighToken } from './highlight'
 import type { GitChange, GitRefName } from './git-tree'
+import { logoOf, useProjectLogos } from './project-logo'
 
 const h: any = React.createElement
 
@@ -371,6 +372,19 @@ function countText(change: GitChange): string {
   return `+${change.additions ?? 0}\u2009\u2212${change.deletions ?? 0}`
 }
 
+/** A text field that reads as text until focused, and grows with its value. */
+function AutoTextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>): React.ReactElement {
+  const { value } = props
+  const ref = React.useRef<HTMLTextAreaElement | null>(null)
+  React.useLayoutEffect(() => {
+    const node = ref.current
+    if (node === null) return
+    node.style.height = 'auto'
+    node.style.height = node.scrollHeight + 'px'
+  }, [value])
+  return h('textarea', { ...props, ref, rows: 1 })
+}
+
 const GIT_CSS = `
 .dsh-git-split {
   display: flex;
@@ -402,6 +416,19 @@ const GIT_CSS = `
   padding: 12px 14px 2px;
 }
 .dsh-git-history-title { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.dsh-git-project-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin: 3px 6px 3px 0;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-git-project-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dsh-git-history-subject {
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
@@ -536,7 +563,7 @@ const GIT_CSS = `
 .dsh-git-issues-body { flex: 1; min-height: 0; min-width: 0; }
 .dsh-git-issues { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .dsh-git-issues-work { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.dsh-git-issues-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.dsh-git-issues-main { display: flex; flex-direction: column; flex: 4 1 0; min-width: 280px; min-height: 0; }
 .dsh-git-issues-head {
   display: flex;
   align-items: center;
@@ -673,8 +700,9 @@ const GIT_CSS = `
 .dsh-git-issue-pane {
   display: flex;
   flex-direction: column;
-  flex: none;
-  width: min(340px, 55%);
+  flex: 6 1 0;
+  min-width: 420px;
+  max-width: 100%;
   min-height: 0;
   border-left: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-1);
@@ -754,18 +782,157 @@ const GIT_CSS = `
 }
 .dsh-git-issue-textarea { resize: vertical; min-height: 56px; }
 .dsh-git-issue-textarea:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
-.dsh-git-issue-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dsh-git-issue-detail-title { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 600; }
+.dsh-git-issue-title-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 0 -5px;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  resize: none;
+  overflow: hidden;
+}
+.dsh-git-issue-title-input:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-git-issue-title-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+  background: var(--dsw-alias-bg-layer-1);
+}
 .dsh-git-issue-comments { display: flex; flex-direction: column; gap: 6px; }
 .dsh-git-issue-comment { padding: 6px 8px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); }
-.dsh-git-issue-comment-head { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+.dsh-git-issue-comment-head { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+.dsh-git-issue-detail { display: block; }
+.dsh-git-issue-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dsh-git-issue-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-git-issue-crumb-sep { opacity: 0.6; }
+.dsh-git-issue-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-state-success-primary);
+}
+.dsh-git-issue-status-dot.is-closed { background: var(--dsw-alias-state-done-primary); }
+.dsh-git-issue-section-title {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.dsh-git-issue-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-git-issue-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+}
+.dsh-git-issue-comment-author { flex: 1; min-width: 0; }
+.dsh-git-issue-props { display: flex; flex-direction: column; gap: 2px; }
+.dsh-git-issue-prop-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.dsh-git-issue-prop-row .dsh-git-prop-label { flex: 0 0 88px; }
+.dsh-git-issue-prop-row .dsh-git-prop-value { justify-content: flex-start; }
+.dsh-git-issue-prop-row .dsh-git-prop-select { max-width: none; text-align: left; }
+.dsh-git-issue-prop-block { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 0; }
+.dsh-git-prop-label { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dsh-git-prop-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-git-prop-select {
+  max-width: 140px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: right;
+  cursor: pointer;
+}
+.dsh-git-prop-select:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsh-git-prop-static {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-git-issue-danger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-git-issue-danger-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dsh-git-issue-danger-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-state-error-primary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dsh-git-issue-danger-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-issue-danger-btn:disabled { opacity: 0.6; cursor: default; }
+.dsh-git-issue-danger-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .dsh-git-issue-comment-body {
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: var(--dsw-radius-xs);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
   line-height: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: text;
 }
+.dsh-git-issue-comment-body:hover { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-issue-comment-body:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
 .dsh-git-issue-composer {
   display: flex;
   flex-direction: column;
@@ -794,7 +961,6 @@ const GIT_CSS = `
 .dsh-git-issue-composer-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
 .dsh-git-issue-composer-create { height: 32px; flex: none; }
 .dsh-git-issue-composer-row { display: flex; align-items: center; gap: 8px; }
-.dsh-git-issue-composer-label { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
 .dsh-git-issue-select {
   height: 26px;
   padding: 0 6px;
@@ -807,24 +973,7 @@ const GIT_CSS = `
   line-height: 16px;
 }
 .dsh-git-issue-select:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
-.dsh-git-issue-cycle-input { flex: 1; min-width: 0; }
 .dsh-git-issue-composer-create { margin-left: auto; }
-.dsh-git-issue-title-row { display: flex; align-items: flex-start; gap: 8px; }
-.dsh-git-issue-edit {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font: inherit;
-  font-size: 11px;
-  line-height: 16px;
-  cursor: pointer;
-  text-decoration: underline;
-}
-.dsh-git-issue-edit:hover { color: var(--dsw-alias-label-primary); }
-.dsh-git-issue-edit:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
-.dsh-git-issue-edit-row { display: flex; flex-direction: column; gap: 6px; }
 .dsh-git-issue-edit-input {
   width: 100%;
   box-sizing: border-box;
@@ -1774,6 +1923,7 @@ export function GitSplit({
   const phase = settling ? 'settling' : hero ? 'hero' : 'active'
 
   const [repo, setRepo] = React.useState<RepoInfo | null | undefined>(undefined)
+  const projectLogos = useProjectLogos()
   const [revision, setRevision] = React.useState<'current' | string>('current')
   const [files, setFiles] = React.useState<GitFile[] | null>(null)
   const [selected, setSelected] = React.useState<string | null>(null)
@@ -1827,14 +1977,14 @@ export function GitSplit({
   const [issueDraft, setIssueDraft] = React.useState('')
   const [issueCycles, setIssueCycles] = React.useState<string[]>([])
   const [issueLabelOptions, setIssueLabelOptions] = React.useState<string[]>([])
-  const [issueCycle, setIssueCycle] = React.useState('')
-  const [issueNewCycle, setIssueNewCycle] = React.useState('')
-  const [issueEditingTitle, setIssueEditingTitle] = React.useState(false)
+  const [issueCurrentCycle, setIssueCurrentCycle] = React.useState('')
+  const [issueCycleNext, setIssueCycleNext] = React.useState<string[]>([])
   const [issueTitleDraft, setIssueTitleDraft] = React.useState('')
   const [issueEditingComment, setIssueEditingComment] = React.useState<string | null>(null)
   const [issueCommentDraft, setIssueCommentDraft] = React.useState('')
   const [issueLabelDraft, setIssueLabelDraft] = React.useState('')
   const [issueComment, setIssueComment] = React.useState('')
+  const [issueConfirmDelete, setIssueConfirmDelete] = React.useState(false)
   const [issueAi, setIssueAi] = React.useState<Record<string, IssueAi>>({})
   const [issueCycleFilter, setIssueCycleFilter] = React.useState('')
   const [issueBusy, setIssueBusy] = React.useState<string | null>(null)
@@ -1937,11 +2087,10 @@ export function GitSplit({
       setIssues(Array.isArray(data?.issues) ? data.issues : [])
       setIssuesUser(typeof data?.user === 'string' ? data.user : '')
       setIssueCycles(Array.isArray(data?.cycles) ? data.cycles : [])
+      setIssueCurrentCycle(typeof data?.cycle === 'string' ? data.cycle : '')
+      setIssueCycleNext(Array.isArray(data?.cycleNext) ? data.cycleNext : [])
       setIssueLabelOptions(Array.isArray(data?.labels) ? data.labels : [])
       setIssueAi(data?.ai !== null && typeof data?.ai === 'object' ? data.ai as Record<string, IssueAi> : {})
-      if (typeof data?.cycle === 'string' && data.cycle !== '') {
-        setIssueCycle((current) => current === '' || current === '__new' ? data.cycle : current)
-      }
     }, (error) => {
       if (!live) return
       setIssues([])
@@ -1954,7 +2103,7 @@ export function GitSplit({
   React.useEffect(() => {
     setIssuePanel(null)
     setIssueDetail(null)
-    setIssueEditingTitle(false)
+    setIssueTitleDraft('')
     setIssueEditingComment(null)
   }, [repoCwd])
 
@@ -2007,9 +2156,10 @@ export function GitSplit({
         if (data?.issue === undefined) return
         setIssueDetail(data.issue as IssueDetail)
         setIssuePanel('detail')
-        setIssueEditingTitle(false)
+        setIssueTitleDraft((data.issue as IssueDetail).title)
         setIssueEditingComment(null)
         setIssueLabelDraft('')
+        setIssueConfirmDelete(false)
       }, failIssues)
       .finally(() => setIssueBusy(null))
   }
@@ -2023,19 +2173,12 @@ export function GitSplit({
       setIssuesError(t('issue.required'))
       return
     }
-    const cycle = issueCycle === '__new' ? issueNewCycle.trim() : issueCycle
-    if (cycle === '') {
-      setIssuesError(t('issue.cycleRequired'))
-      return
-    }
     setIssueBusy('new')
     setIssuesError(null)
-    void postIssues({ op: 'new', cwd: repoCwd, title, cycle, message: rest.join('\n').trim() })
+    void postIssues({ op: 'new', cwd: repoCwd, title, message: rest.join('\n').trim() })
       .then((data) => {
         if (Array.isArray(data?.issues)) setIssues(data.issues)
         setIssueDraft('')
-        setIssueNewCycle('')
-        setIssueCycle(cycle)
       }, failIssues)
       .finally(() => setIssueBusy(null))
   }
@@ -2087,18 +2230,30 @@ export function GitSplit({
   const saveIssueTitle = (): void => {
     if (repoCwd === undefined || issueDetail === null || issueBusy !== null) return
     const title = issueTitleDraft.trim().slice(0, 200)
-    if (title === '') return
+    if (title === '' || title === issueDetail.title) {
+      setIssueTitleDraft(issueDetail.title)
+      return
+    }
+    const fallback = issueDetail.title
     setIssueBusy('title')
     setIssuesError(null)
     void postIssues({ op: 'title', cwd: repoCwd, id: issueDetail.id, title })
-      .then((data) => { applyIssue(data?.issue as IssueDetail | undefined); setIssueEditingTitle(false) }, failIssues)
+      .then((data) => { applyIssue(data?.issue as IssueDetail | undefined) }, (error) => {
+        setIssueTitleDraft(fallback)
+        failIssues(error)
+      })
       .finally(() => setIssueBusy(null))
   }
 
   const saveIssueComment = (): void => {
     if (repoCwd === undefined || issueDetail === null || issueEditingComment === null || issueBusy !== null) return
     const message = issueCommentDraft.trim()
-    if (message === '') return
+    const original = issueDetail.comments.find((comment) => comment.id === issueEditingComment)?.message ?? ''
+    if (message === '' || message === original) {
+      setIssueEditingComment(null)
+      setIssueCommentDraft('')
+      return
+    }
     setIssueBusy('commentEdit')
     setIssuesError(null)
     void postIssues({ op: 'commentEdit', cwd: repoCwd, id: issueDetail.id, commentId: issueEditingComment, message })
@@ -2130,6 +2285,45 @@ export function GitSplit({
     setIssuesError(null)
     void postIssues({ op: 'label', cwd: repoCwd, id: issueDetail.id, label, action })
       .then((data) => applyIssue(data?.issue as IssueDetail | undefined), failIssues)
+      .finally(() => setIssueBusy(null))
+  }
+
+  /** Replace every label under one prefix, the way Linear edits a property. */
+  const setIssueLabelValue = (prefix: string, label: string): void => {
+    if (repoCwd === undefined || issueDetail === null || issueBusy !== null) return
+    const removals = issueDetail.labels.filter((existing) => existing.startsWith(prefix) && existing !== label)
+    if (label !== '' && issueDetail.labels.includes(label)) return
+    if (removals.length === 0 && label === '') return
+    const cwd = repoCwd
+    const id = issueDetail.id
+    const busy = 'label:' + prefix
+    setIssueBusy(busy)
+    setIssuesError(null)
+    void (async () => {
+      let payload: any
+      for (const existing of removals) {
+        payload = await postIssues({ op: 'label', cwd, id, label: existing, action: 'remove' })
+      }
+      if (label !== '') payload = await postIssues({ op: 'label', cwd, id, label, action: 'add' })
+      applyIssue(payload?.issue as IssueDetail | undefined)
+    })().catch(failIssues).finally(() => {
+      setIssueBusy((current) => current === busy ? null : current)
+    })
+  }
+
+  const deleteIssue = (): void => {
+    if (repoCwd === undefined || issueDetail === null || issueBusy !== null) return
+    const id = issueDetail.id
+    setIssueBusy('delete')
+    setIssuesError(null)
+    void postIssues({ op: 'delete', cwd: repoCwd, id })
+      .then((data) => {
+        if (Array.isArray(data?.issues)) setIssues(data.issues)
+        setIssueDetail(null)
+        setIssuePanel(null)
+        setIssueConfirmDelete(false)
+        setIssueEditingComment(null)
+      }, failIssues)
       .finally(() => setIssueBusy(null))
   }
 
@@ -2724,173 +2918,250 @@ export function GitSplit({
 
   const detailAi = issueDetail === null ? undefined : issueAi[issueDetail.id]
 
+  const priorityValue = issueDetail === null
+    ? ''
+    : issueDetail.labels.find((label) => label.startsWith('priority:'))?.slice('priority:'.length) ?? ''
+  const detailCycle = issueDetail === null
+    ? ''
+    : issueDetail.labels.find((label) => label.startsWith('cycle:'))?.slice('cycle:'.length) ?? ''
+  const repoName = typeof cwd === 'string' && cwd !== '' ? cwd.split('/').filter(Boolean).pop() ?? '' : ''
+  const priorityChoices = ['urgent', 'high', 'medium', 'low'].map((value) => ({
+    value,
+    label: t('issue.priority.' + value),
+  }))
+  // Only relative future cycles are offered; names come from the host's clock.
+  const cycleChoices = [...new Set([
+    ...(detailCycle === '' || detailCycle === issueCurrentCycle || issueCycleNext.includes(detailCycle) ? [] : [detailCycle]),
+    ...(issueCurrentCycle === '' ? [] : [issueCurrentCycle]),
+    ...issueCycleNext,
+  ])]
+  const cycleChoiceLabel = (name: string): string => {
+    const offset = issueCycleNext.indexOf(name)
+    return offset === -1
+      ? name
+      : `${t(offset === 0 ? 'issue.cycleNext' : 'issue.cycleNextMany', { count: offset + 1 })} · ${name}`
+  }
+
+  const propertyRow = (label: string, control: React.ReactNode): React.ReactNode =>
+    h('div', { className: 'dsh-git-issue-prop-row' },
+      h('span', { className: 'dsh-git-prop-label' }, label),
+      h('span', { className: 'dsh-git-prop-value' }, control))
+
   const issueDetailPane = issueDetail === null
     ? null
     : h('div', { className: 'dsh-git-issue-pane-body' },
-        h('div', { className: 'dsh-git-issue-detail-head' },
-          h('span', { className: 'dsh-git-issue-meta' }, '#' + issueDetail.short),
-          h('button', {
-            type: 'button',
-            className: 'dsh-git-issue-secondary',
+      h('div', { className: 'dsh-git-issue-detail' },
+        h('div', { className: 'dsh-git-issue-main' },
+          h('div', { className: 'dsh-git-issue-crumbs' },
+            h('span', { className: 'dsh-git-issue-status-dot is-' + issueDetail.status, 'aria-hidden': true }),
+            h('span', null, '#' + issueDetail.short),
+            repoName === '' ? null : h('span', { className: 'dsh-git-issue-crumb-sep' }, '·'),
+            repoName === '' ? null : h('span', null, repoName)),
+          h(AutoTextArea, {
+            className: 'dsh-git-issue-title-input',
+            value: issueTitleDraft,
+            maxLength: 200,
+            'aria-label': t('issue.editTitle'),
             disabled: issueBusy !== null,
-            onClick: () => setIssueStatus(issueDetail.status === 'open' ? 'closed' : 'open'),
-          }, issueDetail.status === 'open' ? t('issue.close') : t('issue.reopen'))),
-        issueEditingTitle
-          ? h('div', { className: 'dsh-git-issue-edit-row' },
-              h('input', {
-                className: 'dsh-git-issue-edit-input',
-                value: issueTitleDraft,
-                maxLength: 200,
-                autoFocus: true,
-                onChange: (event: any) => setIssueTitleDraft(event.target.value),
-                onKeyDown: (event: any) => {
-                  if (event.key === 'Enter') { event.preventDefault(); saveIssueTitle() }
-                  if (event.key === 'Escape') setIssueEditingTitle(false)
-                },
-              }),
+            onChange: (event: any) => setIssueTitleDraft(event.target.value),
+            onBlur: saveIssueTitle,
+            onKeyDown: (event: any) => {
+              if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
+              if (event.key === 'Escape') {
+                setIssueTitleDraft(issueDetail.title)
+                event.currentTarget.blur()
+              }
+            },
+          }),
+          h('div', { className: 'dsh-git-issue-meta' },
+            (issueDetail.status === 'open' ? t('issue.openStatus') : t('issue.closedStatus'))
+            + (issueDetail.author === '' ? '' : ' · ' + issueDetail.author)
+            + (issueDetail.created === '' ? '' : ' · ' + new Date(issueDetail.created).toLocaleDateString())),
+          h('div', { className: 'dsh-git-issue-section-title' }, t('issue.properties')),
+          h('div', { className: 'dsh-git-issue-props' },
+            propertyRow(t('issue.status'), [
+              h('span', { key: 'dot', className: 'dsh-git-issue-status-dot is-' + issueDetail.status, 'aria-hidden': true }),
+              h('select', {
+                key: 'select',
+                className: 'dsh-git-prop-select',
+                value: issueDetail.status,
+                'aria-label': t('issue.status'),
+                disabled: issueBusy !== null,
+                onChange: (event: any) => setIssueStatus(event.target.value),
+              },
+              h('option', { value: 'open' }, t('issue.openStatus')),
+              h('option', { value: 'closed' }, t('issue.closedStatus'))),
+            ]),
+            propertyRow(t('issue.priority'), h('select', {
+              className: 'dsh-git-prop-select',
+              value: priorityValue,
+              'aria-label': t('issue.priority'),
+              disabled: issueBusy !== null,
+              onChange: (event: any) => setIssueLabelValue('priority:', event.target.value === '' ? '' : 'priority:' + event.target.value),
+            },
+            h('option', { value: '' }, t('issue.priority.none')),
+            priorityChoices.map((choice) => h('option', { key: choice.value, value: choice.value }, choice.label)))),
+            propertyRow(t('issue.cycle'), h('select', {
+              className: 'dsh-git-prop-select',
+              value: detailCycle,
+              'aria-label': t('issue.cycle'),
+              disabled: issueBusy !== null,
+              onChange: (event: any) => setIssueLabelValue('cycle:', 'cycle:' + event.target.value),
+            },
+            cycleChoices.map((cycle) => h('option', { key: cycle, value: cycle }, cycleChoiceLabel(cycle))))),
+            h('div', { className: 'dsh-git-issue-prop-block' },
+              h('div', { className: 'dsh-git-prop-label' }, t('issue.labels')),
+              h('div', { className: 'dsh-git-issue-labels' },
+                issueDetail.labels.map((label) => h('span', { key: label, className: 'dsh-git-issue-label-chip' },
+                  label,
+                  label.startsWith('cycle:')
+                    ? null
+                    : h('button', {
+                        type: 'button',
+                        className: 'dsh-git-issue-label-remove',
+                        title: t('issue.removeLabel'),
+                        'aria-label': t('issue.removeLabel') + ' ' + label,
+                        disabled: issueBusy !== null,
+                        onClick: () => writeIssueLabel(label, 'remove'),
+                      }, '×')))),
+              h('div', { className: 'dsh-git-issue-add-label' },
+                h('input', {
+                  className: 'dsh-git-issue-edit-input',
+                  list: 'dsh-git-issue-label-options',
+                  value: issueLabelDraft,
+                  placeholder: t('issue.labelPlaceholder'),
+                  maxLength: 80,
+                  onChange: (event: any) => setIssueLabelDraft(event.target.value),
+                  onKeyDown: (event: any) => {
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    const label = issueLabelDraft.trim()
+                    if (label === '') return
+                    writeIssueLabel(label, 'add')
+                    setIssueLabelDraft('')
+                  },
+                }),
+                h('datalist', { id: 'dsh-git-issue-label-options' },
+                  issueLabelOptions.map((label) => h('option', { key: label, value: label }))),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-git-issue-secondary',
+                  disabled: issueBusy !== null || issueLabelDraft.trim() === '',
+                  onClick: () => {
+                    const label = issueLabelDraft.trim()
+                    if (label === '') return
+                    writeIssueLabel(label, 'add')
+                    setIssueLabelDraft('')
+                  },
+                }, t('issue.labelAdd')))),
+            propertyRow(t('issue.project'), h('div', { className: 'dsh-git-prop-static' },
+              h('span', { className: 'dsh-git-issue-avatar', 'aria-hidden': true }, repoName.slice(0, 1).toUpperCase()),
+              h('span', null, repoName === '' ? t('issue.none') : repoName))),
+            propertyRow(t('issue.aiLabel'), detailAi === undefined
+              ? h('div', { className: 'dsh-git-issue-meta' }, t('issue.aiNone'))
+              : h('div', { className: 'dsh-git-issue-meta' }, t('issue.ai.' + detailAi.status) + ' · ' + detailAi.branch)),
+            h('div', { className: 'dsh-git-issue-ai-row' },
               h('button', {
                 type: 'button',
                 className: 'dsh-git-issue-primary',
                 disabled: issueBusy !== null,
-                onClick: saveIssueTitle,
-              }, t('issue.save')),
-              h('button', {
-                type: 'button',
-                className: 'dsh-git-issue-secondary',
-                onClick: () => setIssueEditingTitle(false),
-              }, t('issue.cancel')))
-          : h('div', { className: 'dsh-git-issue-title-row' },
-              h('div', { className: 'dsh-git-issue-detail-title' }, issueDetail.title),
-              h('button', {
-                type: 'button',
-                className: 'dsh-git-issue-edit',
-                title: t('issue.editTitle'),
-                onClick: () => { setIssueTitleDraft(issueDetail.title); setIssueEditingTitle(true) },
-              }, t('issue.edit'))),
-        h('div', { className: 'dsh-git-issue-meta' },
-          (issueDetail.status === 'open' ? t('issue.openStatus') : t('issue.closedStatus'))
-          + (issueDetail.author === '' ? '' : ' · ' + issueDetail.author)),
-        h('div', { className: 'dsh-git-issue-labels' },
-          issueDetail.labels.map((label) => h('span', { key: label, className: 'dsh-git-issue-label-chip' },
-            label,
-            label.startsWith('cycle:')
+                onClick: startIssueAi,
+              }, issueBusy === 'start'
+                ? t('issue.startingAi')
+                : detailAi === undefined ? t('issue.startAi') : t('issue.retryAi')),
+              detailAi === undefined || detailAi.sessionId === ''
+                ? null
+                : h('button', {
+                    type: 'button',
+                    className: 'dsh-git-issue-secondary',
+                    onClick: () => onOpenSession?.(detailAi.sessionId),
+                  }, t('issue.openSession'))),
+            detailAi === undefined || detailAi.reason === ''
               ? null
-              : h('button', {
-                  type: 'button',
-                  className: 'dsh-git-issue-label-remove',
-                  title: t('issue.removeLabel'),
-                  'aria-label': t('issue.removeLabel') + ' ' + label,
-                  disabled: issueBusy !== null,
-                  onClick: () => writeIssueLabel(label, 'remove'),
-                }, '×')))),
-        h('div', { className: 'dsh-git-issue-add-label' },
-          h('input', {
-            className: 'dsh-git-issue-edit-input',
-            list: 'dsh-git-issue-label-options',
-            value: issueLabelDraft,
-            placeholder: t('issue.labelPlaceholder'),
-            maxLength: 80,
-            onChange: (event: any) => setIssueLabelDraft(event.target.value),
-            onKeyDown: (event: any) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              const label = issueLabelDraft.trim()
-              if (label === '') return
-              writeIssueLabel(label, 'add')
-              setIssueLabelDraft('')
-            },
-          }),
-          h('datalist', { id: 'dsh-git-issue-label-options' },
-            issueLabelOptions.map((label) => h('option', { key: label, value: label }))),
-          h('button', {
-            type: 'button',
-            className: 'dsh-git-issue-secondary',
-            disabled: issueBusy !== null || issueLabelDraft.trim() === '',
-            onClick: () => {
-              const label = issueLabelDraft.trim()
-              if (label === '') return
-              writeIssueLabel(label, 'add')
-              setIssueLabelDraft('')
-            },
-          }, t('issue.labelAdd'))),
-        h('div', { className: 'dsh-git-issue-ai-row' },
-          detailAi === undefined
-            ? null
-            : h('span', { className: 'dsh-git-issue-ai is-' + detailAi.status }, t('issue.ai.' + detailAi.status)),
-          h('button', {
-            type: 'button',
-            className: 'dsh-git-issue-primary',
-            disabled: issueBusy !== null,
-            onClick: startIssueAi,
-          }, issueBusy === 'start'
-            ? t('issue.startingAi')
-            : detailAi === undefined ? t('issue.startAi') : t('issue.retryAi')),
-          detailAi === undefined || detailAi.sessionId === ''
-            ? null
-            : h('button', {
-                type: 'button',
-                className: 'dsh-git-issue-secondary',
-                onClick: () => onOpenSession?.(detailAi.sessionId),
-              }, t('issue.openSession'))),
-        detailAi === undefined
-          ? null
-          : h('div', { className: 'dsh-git-issue-meta' }, detailAi.branch + ' · ' + detailAi.worktree),
-        detailAi === undefined || detailAi.reason === ''
-          ? null
-          : h('div', { className: 'dsh-git-issues-error' }, detailAi.reason),
-        h('div', { className: 'dsh-git-issue-comments' },
-          issueDetail.comments.length === 0
-            ? h('div', { className: 'dsh-git-issues-hint' }, t('issue.noComments'))
-            : issueDetail.comments.map((comment, index) => h('div', {
-                key: comment.id === '' ? 'comment-' + index : comment.id,
-                className: 'dsh-git-issue-comment',
-              },
-              h('div', { className: 'dsh-git-issue-comment-head' },
-                h('span', null, comment.author === '' ? t('issue.comment') : comment.author),
-                comment.id === ''
-                  ? null
-                  : h('button', {
-                      type: 'button',
-                      className: 'dsh-git-issue-edit',
-                      title: t('issue.editComment'),
-                      onClick: () => { setIssueEditingComment(comment.id); setIssueCommentDraft(comment.message) },
-                    }, t('issue.edit'))),
-              issueEditingComment === comment.id
-                ? h('div', { className: 'dsh-git-issue-edit-row' },
-                    h('textarea', {
+              : h('div', { className: 'dsh-git-issues-error' }, detailAi.reason)),
+          h('div', { className: 'dsh-git-issue-section-title' }, t('issue.activity')),
+          h('div', { className: 'dsh-git-issue-comments' },
+            issueDetail.comments.length === 0
+              ? h('div', { className: 'dsh-git-issues-hint' }, t('issue.noComments'))
+              : issueDetail.comments.map((comment, index) => h('div', {
+                  key: comment.id === '' ? 'comment-' + index : comment.id,
+                  className: 'dsh-git-issue-comment',
+                },
+                h('div', { className: 'dsh-git-issue-comment-head' },
+                  h('span', { className: 'dsh-git-issue-avatar', 'aria-hidden': true },
+                    (comment.author === '' ? t('issue.comment') : comment.author).slice(0, 1).toUpperCase()),
+                  h('span', { className: 'dsh-git-issue-comment-author' },
+                    comment.author === '' ? t('issue.comment') : comment.author)),
+                comment.id !== '' && issueEditingComment === comment.id
+                  ? h('textarea', {
                       className: 'dsh-git-issue-textarea',
                       value: issueCommentDraft,
                       rows: 3,
                       autoFocus: true,
                       onChange: (event: any) => setIssueCommentDraft(event.target.value),
-                    }),
-                    h('div', { className: 'dsh-git-issues-actions' },
-                      h('button', {
-                        type: 'button',
-                        className: 'dsh-git-issue-primary',
-                        disabled: issueBusy !== null,
-                        onClick: saveIssueComment,
-                      }, t('issue.save')),
-                      h('button', {
-                        type: 'button',
-                        className: 'dsh-git-issue-secondary',
-                        onClick: () => { setIssueEditingComment(null); setIssueCommentDraft('') },
-                      }, t('issue.cancel'))))
-                : h('div', { className: 'dsh-git-issue-comment-body' }, comment.message)))),
-        h('textarea', {
-          className: 'dsh-git-issue-textarea',
-          value: issueComment,
-          placeholder: t('issue.commentPlaceholder'),
-          rows: 3,
-          onChange: (event: any) => setIssueComment(event.target.value),
-        }),
-        h('div', { className: 'dsh-git-issues-actions' },
-          h('button', {
-            type: 'button',
-            className: 'dsh-git-issue-primary',
-            disabled: issueBusy !== null || issueComment.trim() === '',
-            onClick: addIssueComment,
-          }, issueBusy === 'comment' ? t('issue.sending') : t('issue.commentAction'))))
+                      onBlur: saveIssueComment,
+                      onKeyDown: (event: any) => {
+                        if (event.key === 'Escape') {
+                          setIssueEditingComment(null)
+                          setIssueCommentDraft('')
+                        }
+                        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                          event.preventDefault()
+                          event.currentTarget.blur()
+                        }
+                      },
+                    })
+                  : h('div', {
+                      className: 'dsh-git-issue-comment-body',
+                      ...(comment.id === '' ? {} : {
+                        role: 'button',
+                        tabIndex: 0,
+                        title: t('issue.editComment'),
+                        onClick: () => { setIssueEditingComment(comment.id); setIssueCommentDraft(comment.message) },
+                        onKeyDown: (event: any) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
+                          setIssueEditingComment(comment.id)
+                          setIssueCommentDraft(comment.message)
+                        },
+                      }),
+                    }, comment.message)))),
+          h('div', { className: 'dsh-git-issue-compose' },
+            h('textarea', {
+              className: 'dsh-git-issue-textarea',
+              value: issueComment,
+              placeholder: t('issue.commentPlaceholder'),
+              rows: 3,
+              onChange: (event: any) => setIssueComment(event.target.value),
+            }),
+            h('div', { className: 'dsh-git-issues-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-git-issue-primary',
+                disabled: issueBusy !== null || issueComment.trim() === '',
+                onClick: addIssueComment,
+              }, issueBusy === 'comment' ? t('issue.sending') : t('issue.commentAction')))),
+          h('div', { className: 'dsh-git-issue-danger' },
+            issueConfirmDelete
+              ? h('div', { className: 'dsh-git-issue-danger-row' },
+                  h('span', { className: 'dsh-git-issue-meta' }, t('issue.deleteConfirm')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-git-issue-danger-btn',
+                    disabled: issueBusy !== null,
+                    onClick: deleteIssue,
+                  }, issueBusy === 'delete' ? t('issue.deleting') : t('issue.delete')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-git-issue-secondary',
+                    onClick: () => setIssueConfirmDelete(false),
+                  }, t('issue.cancel')))
+              : h('button', {
+                  type: 'button',
+                  className: 'dsh-git-issue-danger-btn',
+                  disabled: issueBusy !== null,
+                  onClick: () => setIssueConfirmDelete(true),
+                }, t('issue.delete'))))))
 
   // The composer sits at the bottom like the chat input: create, then it clears.
   const issueComposer = h('div', { className: 'dsh-git-issue-composer' },
@@ -2908,26 +3179,6 @@ export function GitSplit({
       },
     }),
     h('div', { className: 'dsh-git-issue-composer-row' },
-      h('label', { className: 'dsh-git-issue-composer-label', htmlFor: 'dsh-git-issue-cycle' }, t('issue.cycle')),
-      h('select', {
-        id: 'dsh-git-issue-cycle',
-        className: 'dsh-git-issue-select',
-        value: issueCycle,
-        onChange: (event: any) => setIssueCycle(event.target.value),
-      },
-      [...new Set([...issueCycles, ...(issueCycle === '' || issueCycle === '__new' ? [] : [issueCycle])])]
-        .map((cycle) => h('option', { key: cycle, value: cycle }, cycle)),
-      h('option', { value: '__new' }, t('issue.cycleNew'))),
-      issueCycle === '__new'
-        ? h('input', {
-            className: 'dsh-git-issue-select dsh-git-issue-cycle-input',
-            value: issueNewCycle,
-            placeholder: t('issue.cycleName'),
-            maxLength: 40,
-            'aria-label': t('issue.cycleName'),
-            onChange: (event: any) => setIssueNewCycle(event.target.value),
-          })
-        : null,
       h('button', {
         type: 'button',
         className: 'dsh-git-issue-primary dsh-git-issue-composer-create',
@@ -2986,6 +3237,9 @@ export function GitSplit({
               }, '×')),
             issueDetailPane)),
     issueComposer)
+
+  const projectLogo = logoOf(projectLogos, repo?.root, repo?.name)
+  const projectName = repo?.name ?? ''
 
   const history = repo === null || repo === undefined
     ? null
@@ -3420,6 +3674,10 @@ export function GitSplit({
 
   // The Code and Issues tabs are the Git workbench and can never close; editors stack beside them.
   const workbenchTabs = h('div', { className: 'dsh-git-workbench-tabs', role: 'tablist', 'aria-label': t('editor.tabs') },
+    projectLogo === undefined
+      ? null
+      : h('span', { className: 'dsh-git-project-logo', title: projectName },
+          h('img', { src: projectLogo, alt: projectName, width: 24, height: 24 })),
     h('div', { role: 'presentation', className: 'dsh-git-workbench-tab' + (activeTab === 'code' ? ' is-active' : '') },
       h('button', {
         type: 'button',

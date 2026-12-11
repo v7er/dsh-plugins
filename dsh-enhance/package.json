@@ -9,7 +9,7 @@
     "build:client": "vite build --config vite.config.ts",
     "build:host": "vite build --config vite.host.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/flow-graph.test.ts src/flow-markdown.test.ts src/flow-review.test.ts"
+    "test": "node --test src/flow-graph.test.ts src/flow-markdown.test.ts src/flow-review.test.ts src/logo.test.ts"
   },
   "exports": {
     ".": "./dist/index.js",

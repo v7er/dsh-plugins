@@ -5,12 +5,13 @@
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import { createServer as createHttpServer, request } from 'node:http'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { decodeLogo, LOGO_MIME, logoFileName } from './logo'
 
 export const name = '@local/dsh-enhance'
 export const inject = ['webServer']
@@ -181,6 +182,7 @@ export function apply(ctx: any, config: any = {}) {
   const maxTerminals = Number.isFinite(config.maxTerminals) ? config.maxTerminals : 6
   const terminals = new Map<string, any>()
   const badgesPath = join(rootDir, 'badges.json')
+  const logoDir = join(rootDir, 'logos')
   const decoratorsPath = join(rootDir, 'decorators.json')
   const groupsPath = join(rootDir, 'groups.json')
   let sequence = 0
@@ -352,6 +354,65 @@ export function apply(ctx: any, config: any = {}) {
       sendJson(res, 405, { error: 'method not allowed' })
     },
   }), 'dsh-enhance: badges route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-enhance/logo',
+    handler: async (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      if (req.method === 'GET') {
+        const file = url.searchParams.get('file') ?? ''
+        if (!/^[a-f0-9]{16}\.(png|jpg|webp|gif|svg)$/.test(file)) {
+          res.writeHead(400)
+          res.end()
+          return
+        }
+        try {
+          const bytes = readFileSync(join(logoDir, file))
+          const ext = file.slice(file.lastIndexOf('.') + 1)
+          const headers: Record<string, string | number> = {
+            'content-type': LOGO_MIME[ext],
+            'content-length': bytes.length,
+            'cache-control': 'public, max-age=31536000, immutable',
+            'x-content-type-options': 'nosniff',
+          }
+          // The URL is same-origin: sandbox an SVG so opening it directly cannot run script.
+          if (ext === 'svg') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'"
+          res.writeHead(200, headers)
+          res.end(bytes)
+        } catch {
+          res.writeHead(404)
+          res.end()
+        }
+        return
+      }
+      if (req.method === 'POST') {
+        try {
+          const body = await readJson(req)
+          if (typeof body.path !== 'string' || body.path === '') throw new Error('workspace path required')
+          const logo = decodeLogo(body.data)
+          mkdirSync(logoDir, { recursive: true })
+          const stem = logoFileName(body.path)
+          for (const ext of Object.keys(LOGO_MIME)) {
+            try {
+              unlinkSync(join(logoDir, stem + '.' + ext))
+            } catch {
+              // no previous logo in this format
+            }
+          }
+          writeFileSync(join(logoDir, stem + '.' + logo.ext), logo.bytes)
+          sendJson(res, 200, {
+            ok: true,
+            url: '/dsh-enhance/logo?file=' + stem + '.' + logo.ext + '&v=' + Date.now(),
+          })
+        } catch (error) {
+          sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        return
+      }
+      sendJson(res, 405, { error: 'method not allowed' })
+    },
+  }), 'dsh-enhance: logo route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

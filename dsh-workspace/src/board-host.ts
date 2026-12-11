@@ -11,7 +11,7 @@
  * @module @local/dsh-workspace
  */
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -22,6 +22,14 @@ export const name = 'dsh-workspace-board'
 
 /** The board is served over HTTP; the rest is looked up lazily. */
 export const inject = ['webServer', 'tools']
+
+/** Set by `apply`; lets the repo issue route push a board sync immediately. */
+let readRepoNow: (() => void) | null = null
+
+/** Read git-bug into the board now, instead of waiting for the next poll. */
+export function syncBoardNow(): void {
+  readRepoNow?.()
+}
 
 const here = dirname(fileURLToPath(import.meta.url))
 const configPath = join(here, 'board.json')
@@ -1360,7 +1368,7 @@ and call workspace_task with action "submit".`
             const candidates = board.workspaces.filter(candidate => candidate.projectId === issue.project?.id)
             const picked = candidates.length === 1 ? candidates[0] : pickWorkspace(issue, candidates)
             const workspaceId = picked?.id ?? null
-            const status = workspaceId === null ? 'unassigned' : 'pending_approval'
+            const status = workspaceId === null ? 'unassigned' : 'backlog'
             database.prepare(`INSERT INTO tasks
               (id, board_id, identifier, title, description, comments, labels, url, state_id, state_name, state_type, project_id, team_id, workspace_id, status, session_id, source, source_id, cycle_id, cycle_name, cycle_number, cycle_starts_at, cycle_ends_at, milestone_id, milestone_name, milestone_target_date, priority, estimate, created_at, updated_at, synced_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -1430,18 +1438,13 @@ and call workspace_task with action "submit".`
               existing.id,
               board.id,
             )
-            // Legacy first-read rows used `backlog`; the approval gate replaces it.
-            if (existing.status === 'backlog') {
-              database.prepare("UPDATE tasks SET status = 'pending_approval', updated_at = ? WHERE id = ? AND board_id = ?")
-                .run(now, existing.id, board.id)
-            }
             // An unassigned task can become assignable when labels or workspace
             // links change. A manual assignment is never overwritten.
             if (existing.status === 'unassigned' && text(existing.workspace_id) === '') {
               const candidates = board.workspaces.filter(candidate => candidate.projectId === issue.project?.id)
               const picked = candidates.length === 1 ? candidates[0] : pickWorkspace(issue, candidates)
               if (picked !== undefined) {
-                database.prepare("UPDATE tasks SET workspace_id = ?, status = 'pending_approval', updated_at = ? WHERE id = ? AND board_id = ?")
+                database.prepare("UPDATE tasks SET workspace_id = ?, status = 'backlog', updated_at = ? WHERE id = ? AND board_id = ?")
                   .run(picked.id, now, existing.id, board.id)
                 const task = database.prepare('SELECT * FROM tasks WHERE id = ? AND board_id = ?').get(existing.id, board.id)
                 notifyAdded(task, picked)
@@ -1616,10 +1619,33 @@ and call workspace_task with action "submit".`
 
   const addBoard = (input) => {
     const name = text(input?.name).trim() || 'Board'
-    const connectionId = text(input?.connectionId).trim() || cfg.connections[0]?.id || ''
-    if (connectionById(connectionId) === undefined) throw new Error('Choose a connection')
+    const connections = [...cfg.connections]
+    const wanted = text(input?.connectionId).trim()
+    let connectionId = wanted !== '' && connectionById(wanted) !== undefined ? wanted : (connections[0]?.id ?? '')
+    if (connectionId === '') {
+      // git-bug needs no key, so a board can exist before any repository does.
+      connectionId = `conn-${randomUUID().slice(0, 8)}`
+      connections.push({
+        id: connectionId,
+        name: 'git-bug',
+        apiKeyEnv: `LINEAR_API_KEY_${connectionId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`,
+        repos: [],
+      })
+    }
     const id = `board-${randomUUID().slice(0, 8)}`
-    return saveConfig({ boards: [...cfg.boards, { id, name, connectionId, workspaces: [] }] })
+    const known = new Set(connections.flatMap(connection => (Array.isArray(connection.repos) ? connection.repos : [])))
+    const workspaces = (Array.isArray(input?.repos) ? input.repos : [])
+      .map(path => text(path))
+      .filter(path => known.has(path))
+      .map(path => ({
+        id: `ws-${randomUUID().slice(0, 8)}`,
+        name: basename(path),
+        path,
+        projectId: `repo:${path}`,
+        baseBranch: '',
+        labels: [],
+      }))
+    return saveConfig({ connections, boards: [...cfg.boards, { id, name, connectionId, workspaces }] })
   }
 
   const saveBoard = (input) => {
@@ -1680,6 +1706,149 @@ and call workspace_task with action "submit".`
         ? { ...candidate, workspaces: [...candidate.workspaces, workspace] }
         : candidate),
     })
+  }
+
+  /**
+   * Scan every Desktop workspace for git repositories, register them as
+   * git-bug repositories, and put them all on the single board. A root inside a
+   * repository yields that repository; a root that is not yields its immediate
+   * child repositories.
+   * shortcut: one directory level deep, upgrade if workspaces nest further.
+   */
+  const scanWorkspaces = async (input) => {
+    const roots = Array.isArray(input?.paths)
+      ? input.paths.filter(path => typeof path === 'string' && path.trim() !== '').map(path => resolve(path.trim()))
+      : []
+    if (roots.length === 0) throw new Error('No workspace folder to scan')
+    const found = []
+    for (const root of roots) {
+      const top = await gitSafe(root, ['rev-parse', '--show-toplevel'])
+      if (top !== '') {
+        found.push(top)
+        continue
+      }
+      if (!existsSync(root)) continue
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue
+        if (existsSync(join(root, entry.name, '.git'))) found.push(join(root, entry.name))
+      }
+    }
+    const known = new Set([
+      ...cfg.connections.flatMap(connection => (Array.isArray(connection.repos) ? connection.repos : [])),
+      // Keep repositories a board already lists even if its connection lost them.
+      ...cfg.boards.flatMap(board => board.workspaces.map(workspace => workspace.path)),
+    ])
+    const added = []
+    const errors = []
+    for (const repo of [...new Set(found)]) {
+      if (known.has(repo)) continue
+      try {
+        // The first git-bug identity creates the repository's bug store.
+        await ensureBugUser(repo)
+      } catch (failure) {
+        errors.push(`${basename(repo)}: ${message(failure)}`)
+        continue
+      }
+      added.push(repo)
+    }
+    // One board lists every repository, so scanning is the only setup step.
+    const repos = [...new Set([...known, ...found])]
+    const owned = cfg.connections[0] ?? {
+      id: `conn-${randomUUID().slice(0, 8)}`,
+      name: 'git-bug',
+      apiKeyEnv: `LINEAR_API_KEY_CONN_${randomUUID().slice(0, 8).toUpperCase()}`,
+      repos: [],
+    }
+    const board = cfg.boards[0] ?? { id: `board-${randomUUID().slice(0, 8)}`, name: 'Board', connectionId: owned.id, workspaces: [] }
+    const byPath = new Map()
+    for (const candidate of cfg.boards) {
+      for (const workspace of candidate.workspaces) byPath.set(workspace.path, workspace)
+    }
+    const workspaces = repos.map(path => byPath.get(path) ?? {
+      id: `ws-${randomUUID().slice(0, 8)}`,
+      name: basename(path),
+      path,
+      projectId: `repo:${path}`,
+      baseBranch: '',
+      labels: [],
+    })
+    saveConfig({
+      // Drop extra boards and connections: the plugin keeps one of each.
+      connections: [{ ...owned, repos }],
+      boards: [{ ...board, connectionId: owned.id, workspaces }],
+    })
+    // Import the issues now so the scan result is on the board when it returns.
+    try {
+      await sync(false)
+    } catch (failure) {
+      errors.push(message(failure))
+    }
+    return { added: added.length, errors }
+  }
+
+  /** Register one repository next to the scanned ones. */
+  const addRepo = async (input) => {
+    const path = resolve(text(input?.path).trim())
+    if (path === '' || !existsSync(path)) throw new Error('Enter a repository path')
+    if ((await gitSafe(path, ['rev-parse', '--show-toplevel'])) === '') throw new Error(`"${path}" is not a git repository`)
+    if (cfg.connections.some(connection => (Array.isArray(connection.repos) ? connection.repos : []).includes(path))) return cfg
+    await ensureBugUser(path)
+    const connections = [...cfg.connections]
+    let connection = connections[0]
+    if (connection === undefined) {
+      const id = `conn-${randomUUID().slice(0, 8)}`
+      connection = { id, name: 'git-bug', apiKeyEnv: `LINEAR_API_KEY_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`, repos: [] }
+      connections.push(connection)
+    }
+    const next = saveConfig({
+      connections: connections.map(candidate => candidate.id === connection.id
+        ? { ...candidate, repos: [...(Array.isArray(candidate.repos) ? candidate.repos : []), path] }
+        : candidate),
+    })
+    void tick()
+    return next
+  }
+
+  /** Forget one repository; boards that linked it keep their rows. */
+  const removeRepo = (input) => {
+    const path = resolve(text(input?.path).trim())
+    return saveConfig({
+      connections: cfg.connections.map(connection => ({
+        ...connection,
+        repos: (Array.isArray(connection.repos) ? connection.repos : []).filter(repo => repo !== path),
+      })),
+    })
+  }
+
+  /** One board, many repositories: append every registered repository to it. */
+  const linkRepositories = async (input) => {
+    const board = boardById(text(input?.boardId).trim())
+    if (board === undefined) throw new Error('Board not found')
+    const taken = new Set(cfg.boards
+      .filter(candidate => candidate.id !== board.id)
+      .flatMap(candidate => candidate.workspaces.map(workspace => workspace.path)))
+    const linked = new Set(board.workspaces.map(workspace => workspace.path))
+    const repos = [...new Set(cfg.connections.flatMap(connection => (Array.isArray(connection.repos) ? connection.repos : [])))]
+      .filter(repo => !linked.has(repo) && !taken.has(repo))
+    if (repos.length > 0) {
+      saveConfig({
+        boards: cfg.boards.map(candidate => candidate.id === board.id
+          ? {
+              ...candidate,
+              workspaces: [...candidate.workspaces, ...repos.map(repo => ({
+                id: `ws-${randomUUID().slice(0, 8)}`,
+                name: basename(repo),
+                path: repo,
+                projectId: `repo:${repo}`,
+                baseBranch: '',
+                labels: [],
+              }))],
+            }
+          : candidate),
+      })
+      void tick()
+    }
+    return { added: repos.length }
   }
 
   const removeWorkspace = (input) => {
@@ -2916,6 +3085,22 @@ and call workspace_task with action "submit".`
           sendJson(res, 200, { ok: true, config: await addWorkspace({ boardId: body.boardId, workspace: body.workspace ?? {} }) })
           return
         }
+        if (body.op === 'scanWorkspaces') {
+          sendJson(res, 200, { ok: true, ...(await scanWorkspaces(body)) })
+          return
+        }
+        if (body.op === 'addRepo') {
+          sendJson(res, 200, { ok: true, config: await addRepo(body) })
+          return
+        }
+        if (body.op === 'removeRepo') {
+          sendJson(res, 200, { ok: true, config: removeRepo(body) })
+          return
+        }
+        if (body.op === 'linkRepositories') {
+          sendJson(res, 200, { ok: true, ...(await linkRepositories(body)) })
+          return
+        }
         if (body.op === 'removeWorkspace') {
           sendJson(res, 200, { ok: true, config: removeWorkspace({ boardId: body.boardId, id: body.id }) })
           return
@@ -2983,6 +3168,11 @@ and call workspace_task with action "submit".`
       handler: commandHandler,
     }), 'dsh-workspace-board: /linear command')
   })
+
+  ctx.effect(() => {
+    readRepoNow = () => { void tick() }
+    return () => { readRepoNow = null }
+  }, 'dsh-workspace-board: repo issue changes')
 
   void (async () => {
     try {

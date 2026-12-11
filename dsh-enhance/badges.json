@@ -2,7 +2,8 @@
   "shadowBrowser": true,
   "workspaces": {
     "/Users/tuevo/v7e/20plus/epocket": {
-      "icon": "star"
+      "icon": "star",
+      "logo": "/dsh-enhance/logo?file=8d758a832f5a6adc.png&v=1796975078430"
     },
     "/Users/tuevo/v7e/aidesk": {
       "icon": "flask-conical"
@@ -12,6 +13,36 @@
     },
     "/Users/tuevo/v7e/tools/reins": {
       "icon": "package"
+    },
+    "/Users/tuevo/v7e/20plus/collite": {
+      "icon": "database"
+    },
+    "/Users/tuevo/v7e/20plus/grandpa": {
+      "logo": "/dsh-enhance/logo?file=eacd4112524e3074.png&v=1796975088785"
+    },
+    "/Users/tuevo/v7e/20plus/yourcv": {
+      "logo": "/dsh-enhance/logo?file=0294059df99a399d.png&v=1796975099841"
+    },
+    "/Users/tuevo/v7e/20plus/reins": {
+      "logo": "/dsh-enhance/logo?file=393e1bd7e28800b9.png&v=1796975109647"
+    },
+    "/Users/tuevo/v7e/20plus/avatar": {
+      "logo": "/dsh-enhance/logo?file=9a8a769d1b3c3cc3.png&v=1796975116512"
+    },
+    "/Users/tuevo/v7e/20plus/ezpiano": {
+      "logo": "/dsh-enhance/logo?file=caabd68fab241c24.png&v=1796975125291"
+    },
+    "/Users/tuevo/v7e/20plus/devkit": {
+      "logo": "/dsh-enhance/logo?file=7c0238f4f61a449d.png&v=1796975186891"
+    },
+    "/Users/tuevo/v7e/20plus/mindtab": {
+      "logo": "/dsh-enhance/logo?file=8651119980648410.png&v=1796975208247"
+    },
+    "/Users/tuevo/v7e/20plus/upwardcycle": {
+      "logo": "/dsh-enhance/logo?file=3aaa6b7f361bafd1.png&v=1796975216232"
+    },
+    "/Users/tuevo/v7e/20plus/t2x": {
+      "logo": "/dsh-enhance/logo?file=b2ca5a635f1ae209.png&v=1796975224313"
     }
   }
 }

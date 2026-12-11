@@ -3,15 +3,23 @@
     {
       "id": "v7e",
       "title": "20plus.app",
-      "icon": "briefcase",
       "workspaces": [
         "/Users/tuevo/v7e/aidesk",
         "/Users/tuevo/v7e/planer",
         "/Users/tuevo/v7e/20plus/epocket",
         "/Users/tuevo/v7e/20plus/grandpa",
         "/Users/tuevo/v7e/tools/reins",
-        "/Users/tuevo/v7e/20plus/yourcv"
-      ]
+        "/Users/tuevo/v7e/20plus/yourcv",
+        "/Users/tuevo/v7e/20plus/reins",
+        "/Users/tuevo/v7e/20plus/avatar",
+        "/Users/tuevo/v7e/20plus/ezpiano",
+        "/Users/tuevo/v7e/20plus/devkit",
+        "/Users/tuevo/v7e/20plus/mindtab",
+        "/Users/tuevo/v7e/20plus/upwardcycle",
+        "/Users/tuevo/v7e/20plus/t2x",
+        "/Users/tuevo/v7e/20plus/collite"
+      ],
+      "logo": "/dsh-enhance/logo?file=3cdb6fe65dcf9245.png&v=1796975047682"
     },
     {
       "id": "websites",
@@ -37,7 +45,8 @@
       "title": "lab",
       "workspaces": [
         "/Users/tuevo/v7e/3d/polyfork"
-      ]
+      ],
+      "icon": "terminal"
     }
   ]
 }

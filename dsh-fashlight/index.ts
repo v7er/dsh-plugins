@@ -464,9 +464,9 @@ export function apply(ctx, rowConfig = {}) {
   }
 
   const notify = (input) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return undefined
-    return notifications.push(input)
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return undefined
+    return inbox.send(input)
   }
 
   const taskLabel = task => task.identifier || task.id.slice(0, 8)
@@ -884,10 +884,10 @@ and call fashlight_task with action "submit".`
   }
 
   const notifyReview = (task) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `fashlight-review-${task.id}`
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier || task.title} · ready for review`,
       body: task.diff_stat === '' ? 'The agent submitted this task.' : task.diff_stat,
@@ -895,16 +895,16 @@ and call fashlight_task with action "submit".`
       source: 'dsh-fashlight',
       actions: [{ id: 'open-review', label: 'Open review' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'fashlight' }
     })
   }
 
   const notifyBlocked = (task, reason) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `fashlight-blocked-${task.id}`
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier || task.title} · blocked`,
       body: reason,
@@ -912,7 +912,7 @@ and call fashlight_task with action "submit".`
       source: 'dsh-fashlight',
       actions: [{ id: 'open-review', label: 'Open board' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'fashlight' }
     })
   }
@@ -1433,12 +1433,12 @@ and call fashlight_task with action "submit".`
   }
 
   const notifyTurnReady = (turn, cycle, head, repoRoot) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `fashlight-turn-${turn.id}`
     const base = turn.base_branch === '' ? (cycle.base_branch === '' ? 'main' : cycle.base_branch) : turn.base_branch
     const note = turn.note.trim() === '' ? '' : ` After merge: ${turn.note.trim()}`
-    notifications.push({
+    inbox.send({
       id,
       title: `Turn ${turn.number} ready · ${cycle.branch}`,
       body: `Branch ${cycle.branch} is at ${head.slice(0, 7)} in ${repoRoot}. Not merged into ${base}.${note} Review: git diff ${base}...${cycle.branch}. Merge: git checkout ${base} && git merge --no-ff ${cycle.branch}.`,
@@ -1446,7 +1446,7 @@ and call fashlight_task with action "submit".`
       source: 'dsh-fashlight',
       actions: [{ id: 'open-review', label: 'Open board' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'fashlight' }
     })
   }

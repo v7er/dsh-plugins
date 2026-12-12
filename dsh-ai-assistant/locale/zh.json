@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI 助手",
+    "description": "按计划唤醒的项目经理式队友：读取 TASKS.md 与聊天记录，然后在浮动聊天框中回复。",
+    "detail": "docs/DETAIL.md"
+  }
+}

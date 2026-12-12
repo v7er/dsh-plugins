@@ -7,11 +7,12 @@ Workspace root: `/Users/tuevo/.dsh/plugins`. One git repo, five independent plug
 | `dsh-enhance` | `src/index.ts`, `src/client.ts` | TypeScript, built by Vite |
 | `dsh-fashlight` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-linear` | `index.ts`, `client.js` | TypeScript host, JS client |
-| `dsh-notification` | `index.ts`, `client.js` | TypeScript host, JS client |
+| `dsh-inbox` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `dsh-personal-knowledge-base` | `index.ts`, `src/api.ts`, `src/client.tsx` | TypeScript, built by Vite |
 | `dsh-tldraw` | `index.ts`, `src/client.tsx` | TypeScript, client built by Vite |
 | `dsh-workspace` | `src/index.ts`, `src/client.ts` | TypeScript, client built by Vite |
 | `dsh-voicing-ai` | `index.ts`, `client.js` | TypeScript host, JS client |
+| `dsh-ai-assistant` | `index.ts`, `client.js` | TypeScript host, JS client |
 | `simsa` | `index.js` | JavaScript (legacy) |
 | `turn-stats` | `index.ts`, `client.js` | TypeScript host, JS client |
 
@@ -99,7 +100,7 @@ After large code changes: `trail build .`. Save a hard-won fact: `trail note "<l
 Every plugin exposes its actions as one Host slash command with subcommands. The Web GUI's `/` menu lists it automatically; the menu itself needs no client code.
 
 - Register through `ctx.inject(['commands'], ...)`, never a hard `inject` entry. A headless composition has no registry and must still load.
-- One command per plugin, named after the plugin: `/enhance`, `/fashlight`, `/linear`, `/notify`, `/stats`, `/simsa`, `/tldraw`.
+- One command per plugin, named after the plugin: `/enhance`, `/fashlight`, `/linear`, `/inbox`, `/stats`, `/simsa`, `/tldraw`.
 - `input.hint` lists the subcommands: `'<status|sync|tasks>'`.
 - The registry has no subcommand concept. Everything after the name arrives as `rawInput`; parse it yourself.
 - Return `{ kind: 'success' | 'error', text }`. Never throw for user input.
@@ -121,8 +122,8 @@ interface CommandScope {
 
 ctx.inject(['commands'], (scope: CommandScope) => {
   scope.effect(() => scope.commands.register({
-    name: 'notify',
-    description: 'List, read, or dismiss notifications',
+    name: 'inbox',
+    description: 'List, read, or dismiss inbox messages',
     input: { hint: '<list|read|dismiss>' },
     handler: ({ rawInput }) => {
       const parts = rawInput.trim().split(/\s+/).filter((part) => part !== '')
@@ -130,7 +131,7 @@ ctx.inject(['commands'], (scope: CommandScope) => {
       // ...
       return { kind: 'error', text: 'Subcommands: list, read <id|all>, dismiss <id>' }
     },
-  }), 'dsh-notification: /notify command')
+  }), 'dsh-inbox: /inbox command')
 })
 ```
 
@@ -147,7 +148,7 @@ Client popup, only when the plugin has a client half:
 ```bash
 cd /Users/tuevo/.dsh/plugins
 (cd dsh-enhance && npx tsc --noEmit && npm run build)
-for p in dsh-fashlight dsh-linear dsh-notification dsh-tldraw turn-stats; do (cd $p && npx tsc --noEmit); done
+for p in dsh-fashlight dsh-linear dsh-inbox dsh-tldraw turn-stats; do (cd $p && npx tsc --noEmit); done
 ```
 
 Every converted package carries `"typecheck": "tsc --noEmit"`. A `.ts` entry also needs a load check from the profile directory, which exercises exports resolution, the symlink, and Node type stripping:

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Inbox",
+    "description": "A bell above the account launcher that lists messages plugins send to the inbox, with their actions.",
+    "detail": "docs/DETAIL.md"
+  }
+}

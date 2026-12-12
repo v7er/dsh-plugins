@@ -1,24 +1,24 @@
 /**
- * Notification Host half: one durable list plus the service other plugins push to.
+ * Inbox Host half: one durable message list plus the service other plugins send to.
  *
- * Items live in `notifications.json` beside this module. A notification may carry
- * plain actions or a `options` choice; the plugin that pushed it registers the
+ * Messages live in `inbox.json` beside this module. A message may carry
+ * plain actions or a `options` choice; the plugin that sent it registers the
  * handler with `onAction`, so the browser never decides what an action means.
  *
- * @module @local/dsh-notification
+ * @module @local/dsh-inbox
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
-export const name = 'dsh-notification'
+export const name = 'dsh-inbox'
 
 /** The HTTP routes need the web server; the service itself needs nothing else. */
 export const inject = ['webServer']
 
 const here = dirname(fileURLToPath(import.meta.url))
-const storePath = join(here, 'notifications.json')
+const storePath = join(here, 'inbox.json')
 const MAX_ITEMS = 200
 const MAX_BODY_BYTES = 1_000_000
 
@@ -90,11 +90,11 @@ export function apply(ctx) {
 
   const service = {
     /**
-     * Add or replace one notification.
+     * Send or replace one inbox message.
      * @param input - title, body, kind, source, actions, or an options choice.
-     * @returns the notification id.
+     * @returns the message id.
      */
-    push(input: any = {}) {
+    send(input: any = {}) {
       const item = {
         id: typeof input.id === 'string' && input.id !== '' ? input.id : randomUUID(),
         title: String(input.title ?? ''),
@@ -116,8 +116,8 @@ export function apply(ctx) {
       return item.id
     },
     /**
-     * Register what an action of one notification does.
-     * @param id - notification id.
+     * Register what an action of one message does.
+     * @param id - message id.
      * @param handler - receives the action id and the chosen option value.
      * @returns disposer removing the handler.
      */
@@ -147,17 +147,17 @@ export function apply(ctx) {
       save()
     },
     /**
-     * Run one action of one notification.
-     * @param id - notification id.
-     * @param actionId - action id, or `choose` for an options notification.
+     * Run one action of one message.
+     * @param id - message id.
+     * @param actionId - action id, or `choose` for an options message.
      * @param value - selected option value.
      * @returns the handler outcome, or the reason it could not run.
      */
     async act(id, actionId, value) {
       const item = find(id)
-      if (item === undefined) return { ok: false, error: 'notification not found' }
+      if (item === undefined) return { ok: false, error: 'message not found' }
       const handler = handlers.get(id)
-      if (handler === undefined) return { ok: false, error: 'this notification has no handler' }
+      if (handler === undefined) return { ok: false, error: 'this message has no handler' }
       try {
         const result = await handler(actionId, value)
         item.read = true
@@ -169,11 +169,11 @@ export function apply(ctx) {
     },
   }
 
-  ctx.provide('notifications', service)
+  ctx.provide('inbox', service)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
-    path: '/dsh-notification/list',
+    path: '/dsh-inbox/list',
     handler: (req, res) => {
       if (req.method !== 'GET') {
         sendJson(res, 405, { error: 'method not allowed' })
@@ -181,11 +181,11 @@ export function apply(ctx) {
       }
       sendJson(res, 200, service.list())
     },
-  }), 'dsh-notification: list route')
+  }), 'dsh-inbox: list route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
-    path: '/dsh-notification/act',
+    path: '/dsh-inbox/act',
     handler: async (req, res) => {
       if (req.method !== 'POST') {
         sendJson(res, 405, { error: 'method not allowed' })
@@ -212,29 +212,29 @@ export function apply(ctx) {
         sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
       }
     },
-  }), 'dsh-notification: act route')
+  }), 'dsh-inbox: act route')
 
   const commandHandler = ({ rawInput }: { rawInput: string }): { kind: 'success' | 'error'; text: string } => {
     const parts = rawInput.trim().split(/\s+/).filter((part) => part !== '')
     const sub = parts[0] ?? 'list'
     if (sub === 'list') {
       const { items, unread } = service.list()
-      if (items.length === 0) return { kind: 'success', text: 'No notifications.' }
+      if (items.length === 0) return { kind: 'success', text: 'Inbox is empty.' }
       const lines = items.slice(0, 10).map((item) => `${item.read ? ' ' : '•'} ${item.title || item.id} [${item.kind}]`)
       return { kind: 'success', text: `${unread} unread of ${items.length}\n${lines.join('\n')}` }
     }
     if (sub === 'read') {
       if (parts[1] === 'all') {
         service.readAll()
-        return { kind: 'success', text: 'All notifications marked read.' }
+        return { kind: 'success', text: 'All messages marked read.' }
       }
-      if (parts[1] === undefined) return { kind: 'error', text: 'Usage: /notify read <id|all>' }
+      if (parts[1] === undefined) return { kind: 'error', text: 'Usage: /inbox read <id|all>' }
       return service.read(parts[1])
         ? { kind: 'success', text: `Marked ${parts[1]} read.` }
-        : { kind: 'error', text: `No notification ${parts[1]}.` }
+        : { kind: 'error', text: `No message ${parts[1]}.` }
     }
     if (sub === 'dismiss') {
-      if (parts[1] === undefined) return { kind: 'error', text: 'Usage: /notify dismiss <id>' }
+      if (parts[1] === undefined) return { kind: 'error', text: 'Usage: /inbox dismiss <id>' }
       service.dismiss(parts[1])
       return { kind: 'success', text: `Dismissed ${parts[1]}.` }
     }
@@ -244,10 +244,10 @@ export function apply(ctx) {
   // Optional: a headless composition has no command registry, and the plugin still works.
   ctx.inject(['commands'], (scope: CommandScope) => {
     scope.effect(() => scope.commands.register({
-      name: 'notify',
-      description: 'List, read, or dismiss notifications',
+      name: 'inbox',
+      description: 'List, read, or dismiss inbox messages',
       input: { hint: '<list|read|dismiss>' },
       handler: commandHandler,
-    }), 'dsh-notification: /notify command')
+    }), 'dsh-inbox: /inbox command')
   })
 }

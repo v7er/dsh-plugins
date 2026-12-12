@@ -523,7 +523,13 @@ async function gitRefs(root: string): Promise<Map<string, GitRefName[]>> {
 async function gitLog(root: string): Promise<GitCommitInfo[]> {
   let output = ''
   try {
-    output = await runGit(root, ['log', '-n', '32', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s'])
+    // Branches, remotes, and tags, not just HEAD: a fetch moves origin/main and
+    // those commits are not reachable from the checkout until a merge. git-bug
+    // keeps its own refs/bugs and refs/identities, so `--all` would splice them in.
+    output = await runGit(root, [
+      'log', '-n', '32', 'HEAD', '--branches', '--remotes', '--tags',
+      '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s',
+    ])
   } catch {
     return []
   }

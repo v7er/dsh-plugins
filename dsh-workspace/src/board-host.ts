@@ -1093,25 +1093,25 @@ export function apply(ctx, rowConfig = {}) {
   }
 
   const notify = (input) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return undefined
-    return notifications.push(input)
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return undefined
+    return inbox.send(input)
   }
 
   const offerChoice = (task, candidates) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `gitbug-choose-${task.id}`
     const handler = async (actionId, value) => {
       if (actionId !== 'choose') return
       await assign(task.id, String(value))
     }
     // A restart re-registers the handler without resetting a choice already read.
-    if (notifications.list().items.some(item => item.id === id)) {
-      notifications.onAction(id, handler)
+    if (inbox.list().items.some(item => item.id === id)) {
+      inbox.onAction(id, handler)
       return
     }
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier} · ${task.title}`,
       body: `This issue matches ${candidates.length} workspaces. Choose where it belongs.`,
@@ -1120,14 +1120,14 @@ export function apply(ctx, rowConfig = {}) {
       options: candidates.map(workspace => ({ value: workspace.id, label: workspace.name })),
       confirmLabel: 'Assign',
     })
-    notifications.onAction(id, handler)
+    inbox.onAction(id, handler)
   }
 
   const notifyAdded = (task, workspace) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `gitbug-added-${task.id}`
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier} · ${task.title}`,
       body: `Added to ${workspace.name}.`,
@@ -1135,7 +1135,7 @@ export function apply(ctx, rowConfig = {}) {
       source: 'git-bug',
       actions: [{ id: 'open-board', label: 'Open board' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-board') return { panel: 'git-bug' }
     })
   }
@@ -2047,10 +2047,10 @@ and call workspace_task with action "submit".`
   }
 
   const notifyReview = (task) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `linear-review-${task.id}`
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier || task.title} · ready for review`,
       body: task.diff_stat === '' ? 'The agent submitted this task.' : task.diff_stat,
@@ -2058,16 +2058,16 @@ and call workspace_task with action "submit".`
       source: 'git-bug',
       actions: [{ id: 'open-review', label: 'Open review' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'git-bug' }
     })
   }
 
   const notifyBlocked = (task, reason) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `linear-blocked-${task.id}`
-    notifications.push({
+    inbox.send({
       id,
       title: `${task.identifier || task.title} · blocked`,
       body: reason,
@@ -2075,7 +2075,7 @@ and call workspace_task with action "submit".`
       source: 'git-bug',
       actions: [{ id: 'open-review', label: 'Open board' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'git-bug' }
     })
   }
@@ -2614,12 +2614,12 @@ and call workspace_task with action "submit".`
   }
 
   const notifyTurnReady = (turn, cycle, head, repoRoot) => {
-    const notifications = ctx.get('notifications')
-    if (notifications === undefined) return
+    const inbox = ctx.get('inbox')
+    if (inbox === undefined) return
     const id = `linear-turn-${turn.id}`
     const base = turn.base_branch === '' ? (cycle.base_branch === '' ? 'main' : cycle.base_branch) : turn.base_branch
     const note = turn.note.trim() === '' ? '' : ` After merge: ${turn.note.trim()}`
-    notifications.push({
+    inbox.send({
       id,
       title: `Turn ${turn.number} ready · ${cycle.branch}`,
       body: `Branch ${cycle.branch} is at ${head.slice(0, 7)} in ${repoRoot}. Not merged into ${base}.${note} Review: git diff ${base}...${cycle.branch}. Merge: git checkout ${base} && git merge --no-ff ${cycle.branch}.`,
@@ -2627,7 +2627,7 @@ and call workspace_task with action "submit".`
       source: 'git-bug',
       actions: [{ id: 'open-review', label: 'Open board' }],
     })
-    notifications.onAction(id, async (actionId) => {
+    inbox.onAction(id, async (actionId) => {
       if (actionId === 'open-review') return { panel: 'git-bug' }
     })
   }

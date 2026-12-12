@@ -644,7 +644,7 @@ let paletteContext: any = null
         const measure = () => {
           const cardRect = card.getBoundingClientRect()
           const seatRect = seat?.getBoundingClientRect()
-          setRoom(cardRect.left - (seatRect?.left ?? cardRect.left) >= 60)
+          setRoom(cardRect.left - (seatRect?.left ?? cardRect.left) >= 100)
         }
         measure()
         const observer = new ResizeObserver(measure)
@@ -663,10 +663,10 @@ let paletteContext: any = null
         style: {
           position: 'absolute',
           top: '8px',
-          left: '-52px',
+          left: '-92px',
           display: room ? 'flex' : 'none',
-          width: '40px',
-          height: '40px',
+          width: '80px',
+          height: '80px',
           pointerEvents: 'none',
           zIndex: 1,
         },
@@ -674,15 +674,14 @@ let paletteContext: any = null
         ? h('img', {
             src: logo,
             alt: String(workspace.title || workspace.path),
-            width: 40,
-            height: 40,
+            width: 80,
+            height: 80,
             style: {
               display: 'block',
-              width: '40px',
-              height: '40px',
+              width: '80px',
+              height: '80px',
               objectFit: 'contain',
-              borderRadius: 'var(--dsw-radius-sm)',
-              background: 'var(--dsw-alias-bg-layer-2)',
+              borderRadius: 'var(--dsw-radius-md)',
             },
           })
         : null)
@@ -1653,13 +1652,23 @@ let paletteContext: any = null
       const [renameDraft, setRenameDraft] = React.useState('')
       const overlayOpen = menuFor !== null || iconFor !== null
 
-      // Reveal the focused session even when its workspace was collapsed.
+      // Reveal the focused session even when its workspace or group was collapsed.
       React.useEffect(() => {
         if (currentWorkspaceId === undefined) return
-        setCollapsed((previous) => previous[currentWorkspaceId] === true
-          ? { ...previous, [currentWorkspaceId]: false }
-          : previous)
-      }, [currentWorkspaceId])
+        setCollapsed((previous) => {
+          let next = previous
+          const reveal = (key) => {
+            if (next[key] !== true) return
+            next = { ...next }
+            delete next[key]
+          }
+          reveal(currentWorkspaceId)
+          for (const group of groups) {
+            if ((group.workspaces ?? []).includes(currentWorkspaceId)) reveal('group:' + group.id)
+          }
+          return next
+        })
+      }, [currentWorkspaceId, groups])
 
       React.useEffect(() => {
         void fetch('/dsh-enhance/groups')
@@ -2096,6 +2105,7 @@ let paletteContext: any = null
         const members = (group.workspaces ?? []).map((path) => byPath.get(path)).filter((workspace) => workspace !== undefined)
         const groupMenuKey = 'group:' + group.id
         const groupMenuOpen = menuFor === groupMenuKey
+        const groupCollapsed = collapsed[groupMenuKey] === true
         const groupOverlayOpen = groupMenuOpen
           || iconFor === groupMenuKey
           || members.some((workspace) => menuFor === workspace.workspaceId || iconFor === workspace.workspaceId)
@@ -2128,6 +2138,26 @@ let paletteContext: any = null
           },
         },
           h('div', { className: 'dsh-enhance-row', style: { ...workspaceRowStyle, paddingLeft: '8px', position: 'relative' } },
+            h('button', {
+              type: 'button',
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                flex: '1',
+                minWidth: 0,
+                border: 'none',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                cursor: 'pointer',
+                padding: 0,
+                textAlign: 'left',
+              },
+              'aria-expanded': !groupCollapsed,
+              title: group.title,
+              onClick: () => setCollapsed({ ...collapsed, [groupMenuKey]: !groupCollapsed }),
+            },
             h('span', { style: iconStyle }, group.logo
               ? h('img', {
                   src: group.logo,
@@ -2138,7 +2168,7 @@ let paletteContext: any = null
                 })
               : h(WorkspaceIcon, { name: group.icon ?? 'folder', size: 16 })),
             h('span', { style: workspaceTitleStyle }, group.title),
-            h('span', { style: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' } }, String(members.length)),
+            h('span', { style: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' } }, String(members.length))),
             members.length === 0
               ? h('button', {
                   type: 'button',
@@ -2221,7 +2251,7 @@ let paletteContext: any = null
                 onBlur: () => setRenaming(null),
               })
             : null,
-          members.map((workspace) => renderWorkspace(workspace, true)),
+          groupCollapsed ? null : members.map((workspace) => renderWorkspace(workspace, true)),
         ))
       }
       for (const workspace of ungrouped) {
@@ -2277,9 +2307,15 @@ let paletteContext: any = null
             'aria-label': t('browser.collapseAll'),
             onClick: () => {
               const next = {}
+              const runningPaths = new Set()
               for (const workspace of workspaces) {
                 const running = workspace.sessionIds.some((id) => statusKind(statuses.get(id)) === 'running')
-                if (!running) next[workspace.workspaceId] = true
+                if (running) runningPaths.add(workspace.path)
+                else next[workspace.workspaceId] = true
+              }
+              for (const group of activeGroups) {
+                const running = (group.workspaces ?? []).some((path) => runningPaths.has(path))
+                if (!running) next['group:' + group.id] = true
               }
               setCollapsed(next)
             },

@@ -1,26 +1,26 @@
 /**
- * Notification bell: one footer action above the account launcher, with a
- * fixed popover that lists notifications and runs their actions.
+ * Inbox bell: one footer action above the account launcher, with a
+ * fixed popover that lists inbox messages and runs their actions.
  *
  * The Host owns the list and the meaning of every action; this module only
  * renders and posts.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-notification',
+  id: '@local/dsh-inbox',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const NS = 'dshNotification'
-    const API = '/dsh-notification'
+    const NS = 'dshInbox'
+    const API = '/dsh-inbox'
     const POLL_MS = 5000
     let layout = null
 
     const en = {
-      'meta.title': 'Notifications',
-      'meta.description': 'A bell above the account launcher that lists notifications from plugins, with their actions.',
-      'bell': 'Notifications',
-      'title': 'Notifications',
-      'empty': 'No notifications',
+      'meta.title': 'Inbox',
+      'meta.description': 'A bell above the account launcher that lists messages plugins send to the inbox, with their actions.',
+      'bell': 'Inbox',
+      'title': 'Inbox',
+      'empty': 'Inbox is empty',
       'markAll': 'Mark all read',
       'dismiss': 'Dismiss',
       'confirm': 'Confirm',
@@ -30,11 +30,11 @@ window.__ModuleLoader__.load({
     }
 
     const zh = {
-      'meta.title': '通知',
-      'meta.description': '账户入口上方的通知铃铛，列出插件推送的通知及其操作。',
-      'bell': '通知',
-      'title': '通知',
-      'empty': '没有通知',
+      'meta.title': '收件箱',
+      'meta.description': '账户入口上方的收件箱铃铛，列出插件发送的消息及其操作。',
+      'bell': '收件箱',
+      'title': '收件箱',
+      'empty': '收件箱为空',
       'markAll': '全部标为已读',
       'dismiss': '关闭',
       'confirm': '确认',
@@ -112,17 +112,17 @@ window.__ModuleLoader__.load({
 }
 `
 
-    function BellIcon() {
+    function InboxIcon() {
       return h('svg', {
         viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round',
         strokeLinejoin: 'round', 'aria-hidden': true, className: 'dshn-icon',
       },
-      h('path', { d: 'M18 8a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7' }),
-      h('path', { d: 'M10.3 20a2 2 0 0 0 3.4 0' }))
+      h('path', { d: 'M22 12h-6l-2 3h-4l-2-3H2' }),
+      h('path', { d: 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z' }))
     }
 
-    function Bell(props) {
+    function Inbox(props) {
       const { wide, t } = props
       const [data, setData] = React.useState({ items: [], unread: 0 })
       const [open, setOpen] = React.useState(false)
@@ -216,7 +216,7 @@ window.__ModuleLoader__.load({
           title: label,
           onClick: () => setOpen(value => !value),
         },
-        h(BellIcon),
+        h(InboxIcon),
         wide ? h('span', { className: 'dshn-label' }, label) : null,
         data.unread > 0
           ? h('span', { className: 'dshn-badge' }, data.unread > 99 ? '99+' : String(data.unread))
@@ -295,20 +295,20 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       layout = ctx.layout
-      ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-notification: dictionaries')
+      ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-inbox: dictionaries')
       ctx.effect(() => {
         const style = document.createElement('style')
-        style.dataset.dshNotification = 'bell'
+        style.dataset.dshInbox = 'bell'
         style.textContent = CSS
         document.head.appendChild(style)
         return () => style.remove()
-      }, 'dsh-notification: styles')
+      }, 'dsh-inbox: styles')
       ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
         name: 'sidebar.footer.action',
-        id: 'dsh-notification.bell',
+        id: 'dsh-inbox.bell',
         order: 20,
         locale: NS,
-      }, Bell)), 'dsh-notification: bell')
+      }, Inbox)), 'dsh-inbox: bell')
     }
 
     return { inject: ['slots', 'locale', 'layout'], apply }

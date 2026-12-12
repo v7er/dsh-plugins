@@ -679,7 +679,7 @@ const CSS = `
 .dshl-page { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; padding: 16px 20px; box-sizing: border-box; gap: 10px; overflow: hidden; }
 .dshl-board { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 10px; }
 .dshl-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dshl-head-logo { display: block; width: 24px; height: 24px; flex: none; object-fit: contain; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-layer-2); }
+.dshl-head-logo { display: block; width: 24px; height: 24px; flex: none; object-fit: contain; border-radius: var(--dsw-radius-xs); }
 .dshl-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dshl-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dshl-new-task { min-height: 34px; padding: 0 14px; font-size: 13px; font-weight: 600; }

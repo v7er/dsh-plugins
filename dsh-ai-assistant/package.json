@@ -1,9 +1,9 @@
 {
-  "name": "@local/dsh-notification",
+  "name": "@local/dsh-ai-assistant",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Notification bell above the account launcher, with a host service other plugins push to.",
+  "description": "A project-manager teammate that wakes on a schedule, reads TASKS.md and the chat log, and writes back in a floating chatbox.",
   "exports": {
     ".": "./index.ts",
     "./client": "./client.js",
@@ -26,8 +26,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
   },

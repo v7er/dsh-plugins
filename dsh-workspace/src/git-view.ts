@@ -126,7 +126,12 @@ interface EditorTab {
   icon?: string
   color?: string
   url: string
+  /** Workspace the tab belongs to; tabs of other workspaces stay mounted but hidden. */
+  cwd: string
 }
+
+/** Unique tab id across workspaces: the Host already runs one editor process per editor and cwd. */
+const editorTabKey = (cwd: string, editorId: string): string => cwd + '\u0000' + editorId
 
 /** One git-bug issue as `/dsh-workspace/issues` lists it. */
 interface IssueRow {
@@ -426,7 +431,6 @@ const GIT_CSS = `
   margin: 3px 6px 3px 0;
   overflow: hidden;
   border-radius: var(--dsw-radius-xs);
-  background: var(--dsw-alias-bg-layer-2);
 }
 .dsh-git-project-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dsh-git-history-subject {
@@ -484,7 +488,6 @@ const GIT_CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dsh-git-head-editor { position: relative; flex: none; }
 .dsh-git-editor-button {
   display: inline-flex;
   align-items: center;
@@ -1028,17 +1031,24 @@ const GIT_CSS = `
 .dsh-git-issue-ai-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .dsh-git-issues-hint { padding: 8px 12px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
 .dsh-git-issues-error { padding: 6px 12px; color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 16px; }
-.dsh-git-workbench-tabs {
+.dsh-git-workbench-bar {
   display: flex;
   align-items: stretch;
   flex: none;
-  gap: 2px;
   padding: 0 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-1);
 }
+.dsh-git-workbench-tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dsh-git-workbench-editor { position: relative; display: flex; align-items: center; flex: none; padding-left: 8px; }
 .dsh-git-workbench-tab {
   display: inline-flex;
   align-items: center;
@@ -2030,7 +2040,9 @@ export function GitSplit({
     setPicked(new Set())
     anchorRef.current = null
     setActiveTab('code')
-    setEditorTabs([])
+    // Editor tabs stay mounted: an unmounted iframe drops its WebSocket, and
+    // ttyd kills nvim when the last client leaves. The Host keeps one process
+    // per editor and cwd, so each workspace gets its own session.
     setEditorMenu(false)
     setEditorError(null)
     setEditorKeys(false)
@@ -2133,10 +2145,12 @@ export function GitSplit({
           return
         }
         if (typeof data.url !== 'string') throw new Error('no editor URL')
-        setEditorTabs((tabs) => tabs.some((tab) => tab.id === editor.id)
+        const cwdKey = repoCwd ?? ''
+        const key = editorTabKey(cwdKey, editor.id)
+        setEditorTabs((tabs) => tabs.some((tab) => editorTabKey(tab.cwd, tab.id) === key)
           ? tabs
-          : [...tabs, { id: editor.id, label: editor.label, icon: editor.icon, color: editor.color, url: data.url }])
-        setActiveTab(editor.id)
+          : [...tabs, { id: editor.id, label: editor.label, icon: editor.icon, color: editor.color, url: data.url, cwd: cwdKey }])
+        setActiveTab(key)
         setEditorMenu(false)
       })
       .catch((failure) => setEditorError(failure instanceof Error ? failure.message : String(failure)))
@@ -2327,10 +2341,10 @@ export function GitSplit({
       .finally(() => setIssueBusy(null))
   }
 
-  const closeEditorTab = (editorId: string): void => {
+  const closeEditorTab = (key: string): void => {
     setEditorKeys(false)
-    setEditorTabs((tabs) => tabs.filter((tab) => tab.id !== editorId))
-    setActiveTab((current) => current === editorId ? 'code' : current)
+    setEditorTabs((tabs) => tabs.filter((tab) => editorTabKey(tab.cwd, tab.id) !== key))
+    setActiveTab((current) => current === key ? 'code' : current)
   }
 
   React.useEffect(() => {
@@ -3241,6 +3255,48 @@ export function GitSplit({
   const projectLogo = logoOf(projectLogos, repo?.root, repo?.name)
   const projectName = repo?.name ?? ''
 
+  // The editor picker sits at the right end of the workbench tab bar.
+  const editorOpener = h('div', { className: 'dsh-git-workbench-editor', ref: editorMenuRef },
+    h('button', {
+      type: 'button',
+      className: 'dsh-git-editor-button',
+      title: t('editor.open'),
+      'aria-label': t('editor.open'),
+      'aria-expanded': editorMenu,
+      'aria-haspopup': 'menu',
+      onClick: () => { setEditorMenu((open) => !open); setEditorError(null) },
+    },
+    h(EditorIcon),
+    t('editor.button')),
+    editorMenu
+      ? h('div', { className: 'dsh-git-editor-menu', role: 'menu', 'aria-label': t('editor.menu') },
+          editorChoices === null
+            ? h('div', { className: 'dsh-git-editor-hint' }, t('editor.starting'))
+            : editorChoices.length === 0
+              ? h('div', { className: 'dsh-git-editor-hint' }, t('editor.none'))
+              : editorChoices.map((editor) => h('button', {
+                  key: editor.id,
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'dsh-git-editor-item',
+                  disabled: editor.available !== true || editorBusy !== null,
+                  title: editor.available === true ? editor.label : (editor.reason ?? t('editor.unavailable')),
+                  onClick: () => openEditor(editor),
+                },
+                h('span', {
+                  className: 'dsh-git-editor-icon',
+                  style: { background: editor.color ?? 'var(--dsw-alias-bg-layer-3)' },
+                  'aria-hidden': true,
+                }, editor.icon ?? editor.label.slice(0, 1)),
+                h('span', { className: 'dsh-git-editor-label' }, editor.label),
+                editor.available === true
+                  ? null
+                  : h('span', { className: 'dsh-git-editor-reason' }, t('editor.unavailable')))),
+          editorError === null
+            ? null
+            : h('div', { className: 'dsh-git-editor-error', role: 'alert' }, editorError))
+      : null)
+
   const history = repo === null || repo === undefined
     ? null
     : h('div', { className: 'dsh-git-history', role: 'group', 'aria-label': t('git.history') },
@@ -3255,47 +3311,6 @@ export function GitSplit({
                 ? t('git.uncommitted')
                 : activeCommit.short + ' · ' + activeCommit.author + ' · ' + stamp(activeCommit.date))),
           h('div', { className: 'dsh-git-head-actions' },
-            h('div', { className: 'dsh-git-head-editor', ref: editorMenuRef },
-              h('button', {
-                type: 'button',
-                className: 'dsh-git-editor-button',
-                title: t('editor.open'),
-                'aria-label': t('editor.open'),
-                'aria-expanded': editorMenu,
-                'aria-haspopup': 'menu',
-                onClick: () => { setEditorMenu((open) => !open); setEditorError(null) },
-              },
-              h(EditorIcon),
-              t('editor.button')),
-              editorMenu
-                ? h('div', { className: 'dsh-git-editor-menu', role: 'menu', 'aria-label': t('editor.menu') },
-                    editorChoices === null
-                      ? h('div', { className: 'dsh-git-editor-hint' }, t('editor.starting'))
-                      : editorChoices.length === 0
-                        ? h('div', { className: 'dsh-git-editor-hint' }, t('editor.none'))
-                        : editorChoices.map((editor) => h('button', {
-                            key: editor.id,
-                            type: 'button',
-                            role: 'menuitem',
-                            className: 'dsh-git-editor-item',
-                            disabled: editor.available !== true || editorBusy !== null,
-                            title: editor.available === true ? editor.label : (editor.reason ?? t('editor.unavailable')),
-                            onClick: () => openEditor(editor),
-                          },
-                          h('span', {
-                            className: 'dsh-git-editor-icon',
-                            style: { background: editor.color ?? 'var(--dsw-alias-bg-layer-3)' },
-                            'aria-hidden': true,
-                          }, editor.icon ?? editor.label.slice(0, 1)),
-                          h('span', { className: 'dsh-git-editor-label' }, editor.label),
-                          editor.available === true
-                            ? null
-                            : h('span', { className: 'dsh-git-editor-reason' }, t('editor.unavailable')))),
-                    editorError === null
-                      ? null
-                      : h('div', { className: 'dsh-git-editor-error', role: 'alert' }, editorError))
-                : null),
-            h('span', { className: 'dsh-git-head-sep', 'aria-hidden': true }),
             h('span', { className: 'dsh-git-head-branch', title: repo.branch },
               h(BranchIcon, { size: 12 }),
               repo.branch === '' ? 'HEAD' : repo.branch),
@@ -3673,7 +3688,8 @@ export function GitSplit({
     : null
 
   // The Code and Issues tabs are the Git workbench and can never close; editors stack beside them.
-  const workbenchTabs = h('div', { className: 'dsh-git-workbench-tabs', role: 'tablist', 'aria-label': t('editor.tabs') },
+  const workbenchTabs = h('div', { className: 'dsh-git-workbench-bar' },
+    h('div', { className: 'dsh-git-workbench-tabs', role: 'tablist', 'aria-label': t('editor.tabs') },
     projectLogo === undefined
       ? null
       : h('span', { className: 'dsh-git-project-logo', title: projectName },
@@ -3694,17 +3710,17 @@ export function GitSplit({
         className: 'dsh-git-tab-button',
         onClick: () => { setEditorKeys(false); setActiveTab('issues') },
       }, t('issue.tab'))),
-    editorTabs.map((tab) => h('div', {
-      key: tab.id,
+    (repoCwd === undefined ? [] : editorTabs.filter((tab) => tab.cwd === repoCwd)).map((tab) => h('div', {
+      key: editorTabKey(tab.cwd, tab.id),
       role: 'presentation',
-      className: 'dsh-git-workbench-tab' + (activeTab === tab.id ? ' is-active' : ''),
+      className: 'dsh-git-workbench-tab' + (activeTab === editorTabKey(tab.cwd, tab.id) ? ' is-active' : ''),
     },
     h('button', {
       type: 'button',
       role: 'tab',
-      'aria-selected': activeTab === tab.id,
+      'aria-selected': activeTab === editorTabKey(tab.cwd, tab.id),
       className: 'dsh-git-tab-button',
-      onClick: () => { setEditorKeys(false); setActiveTab(tab.id) },
+      onClick: () => { setEditorKeys(false); setActiveTab(editorTabKey(tab.cwd, tab.id)) },
     },
     h('span', {
       className: 'dsh-git-tab-icon',
@@ -3717,14 +3733,15 @@ export function GitSplit({
       className: 'dsh-git-tab-close',
       title: t('editor.closeTab', { label: tab.label }),
       'aria-label': t('editor.closeTab', { label: tab.label }),
-      onClick: () => closeEditorTab(tab.id),
-    }, '×'))))
+      onClick: () => closeEditorTab(editorTabKey(tab.cwd, tab.id)),
+    }, '×')))),
+    editorOpener)
 
   // Every open editor stays mounted: a hidden iframe keeps its ttyd session alive.
   const editorPanes = editorTabs.map((tab) => h('div', {
-    key: 'pane:' + tab.id,
+    key: 'pane:' + editorTabKey(tab.cwd, tab.id),
     className: 'dsh-git-editor-pane',
-    style: { display: activeTab === tab.id ? 'flex' : 'none' },
+    style: { display: activeTab === editorTabKey(tab.cwd, tab.id) ? 'flex' : 'none' },
   },
   h('iframe', {
     src: tab.url,

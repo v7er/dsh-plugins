@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-ai-assistant
+      name: '@local/dsh-ai-assistant'

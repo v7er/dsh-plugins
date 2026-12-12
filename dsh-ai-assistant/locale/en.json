@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI Assistant",
+    "description": "A project-manager teammate that wakes on a schedule, reads TASKS.md and the chat log, and writes back in a floating chatbox.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -40,7 +40,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    emptyOutDir: true,
+    emptyOutDir: false,
     minify: 'esbuild',
     target: 'es2022',
     lib: {

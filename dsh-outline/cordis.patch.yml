@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-outline
+      name: '@local/dsh-outline'

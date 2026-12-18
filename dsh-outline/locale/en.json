@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Outline",
+    "description": "Outline docs in the left sidebar, with a persistent webview and an MCP chatbox.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -27,6 +27,7 @@ Status inferred from `docs/DETAIL.md` and the client/host source.
 - Status bar with configurable segments (`session`, `cwd`, `workspace`, `status`, `time`).
 - Shadow workspace browser with Lucide icons, badges, logo upload (`badges.json`).
 - Workspace row `⋯` menu has **Focus**; Focus hides every other workspace and group, and the header `×` or Escape restores all.
+- Workspace and group `⋯` menus have **Clear all sessions**; it archives non-running sessions only, after confirmation, and keeps files and logs.
 - Virtual groups from `groups.json`, including create, add folder, change icon.
 - Editor tabs beside the Git Code tab (ttyd/nvim, VS Code proxy, noVNC, native).
 - Git split view: timeline, refs, changes, multi-select, diff/file, Shiki, edit, commit, push, fetch, merge.

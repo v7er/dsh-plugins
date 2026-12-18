@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Inbox",
+    "description": "A sidebar entry and panel that list messages plugins send to the inbox, with their actions.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "/private/tmp/gb-ai-test": {
+    "d06a1aa2d1f2c669207589173c68c11c9506d847bfb10243972e42cb43509fe2": {
+      "status": "review",
+      "sessionId": "session-e635943c-f690-4818-8795-6ddfcba2737e",
+      "worktree": "/private/tmp/gb-ai-test/.worktrees/issue-d06a1aa",
+      "branch": "issue-d06a1aa",
+      "baseSha": "b1ec696abad77c100a383d834d50e7a2caab39eb",
+      "startedAt": "2026-12-10T10:51:46.620Z",
+      "updatedAt": "2026-12-10T10:52:01.506Z",
+      "reason": ""
+    }
+  }
+}

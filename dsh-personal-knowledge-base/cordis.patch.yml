@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-personal-knowledge-base
+      name: '@local/dsh-personal-knowledge-base'

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "tldraw 画布",
+    "description": "左侧边栏提供一张全局 tldraw 画布，右侧边栏为当前工作区提供一张画布。",
+    "detail": "docs/DETAIL.md"
+  }
+}

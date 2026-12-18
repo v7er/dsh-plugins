@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Voicing AI",
+    "description": "Talk to a local LFM3-Audio model through Ollama. Transcripts and replies appear in a pinned window.",
+    "detail": "docs/DETAIL.md"
+  }
+}

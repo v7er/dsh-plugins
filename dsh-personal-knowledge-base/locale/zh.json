@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "个人知识库",
+    "description": "指向任意 Markdown 文件夹，浏览知识库，使用实时预览和 Mermaid 图表编辑，并打开每日笔记。",
+    "detail": "docs/DETAIL.md"
+  }
+}

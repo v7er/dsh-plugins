@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Personal knowledge base",
+    "description": "Point at any folder of Markdown files. Browse the vault, edit with live preview and Mermaid diagrams, and open a daily note.",
+    "detail": "docs/DETAIL.md"
+  }
+}

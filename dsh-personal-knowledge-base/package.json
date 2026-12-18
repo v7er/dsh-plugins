@@ -1,0 +1,62 @@
+{
+  "name": "@local/dsh-personal-knowledge-base",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local Markdown knowledge base with a vault file tree, tabs, live preview, Mermaid diagrams, and daily notes.",
+  "exports": {
+    ".": "./index.ts",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "PLAN.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@milkdown/core": "^7.25.0",
+    "@milkdown/plugin-clipboard": "^7.25.0",
+    "@milkdown/plugin-cursor": "^7.25.0",
+    "@milkdown/plugin-history": "^7.25.0",
+    "@milkdown/plugin-listener": "^7.25.0",
+    "@milkdown/preset-commonmark": "^7.25.0",
+    "@milkdown/preset-gfm": "^7.25.0",
+    "@milkdown/prose": "^7.25.0",
+    "@milkdown/react": "^7.25.0",
+    "@milkdown/utils": "^7.25.0",
+    "mermaid": "^12.4.1",
+    "prosemirror-history": "^1.5.3",
+    "vim-prosemirror": "^0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

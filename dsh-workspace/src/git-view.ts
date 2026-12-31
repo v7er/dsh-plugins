@@ -6,7 +6,7 @@
  */
 import React from 'react'
 import { addedLines, diffSides, parseUnifiedDiff, type DiffRow } from './git-diff'
-import { buildGraph } from './git-graph'
+import { buildGraph, graphSelectionEdges } from './git-graph'
 import { buildFileTree, rangeKeys, type GitTreeNode } from './git-file-tree'
 import { highlightHtml, highlightLines, type HighToken } from './highlight'
 import type { GitChange, GitRefName } from './git-tree'
@@ -32,8 +32,8 @@ const DIFF_ROW_LIMIT = 2500
 const HIGHLIGHT_MAX = 200_000
 const HISTORY_LIMIT = 32
 const HISTORY_COL = 248
-const HISTORY_LANE = 16
-const HISTORY_TOP = 12
+const HISTORY_LANE = 28
+const HISTORY_TOP = 16
 const HISTORY_DOT = 14
 const CHANGES_MIN = 180
 const CHANGES_MAX = 520
@@ -489,7 +489,39 @@ const GIT_CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dsh-git-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.dsh-git-head-actions { position: relative; display: flex; align-items: center; gap: 6px; flex: none; }
+.dsh-git-rebase-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  max-width: 240px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-panel);
+}
+.dsh-git-rebase-item {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-git-rebase-item:hover { background: var(--dsw-alias-bg-layer-3); }
+.dsh-git-rebase-item:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
 .dsh-git-head-sep { width: 1px; height: 16px; background: var(--dsw-alias-border-l1); flex: none; }
 .dsh-git-head-group {
   display: inline-flex;
@@ -1149,16 +1181,20 @@ const GIT_CSS = `
   opacity: 1;
 }
 .dsh-git-card-dot.is-worktree.is-active { box-shadow: none; }
-.dsh-git-history-track { position: relative; display: flex; align-items: stretch; min-height: 104px; }
+.dsh-git-history-track { position: relative; display: flex; align-items: stretch; min-height: auto; padding-bottom: 4px; }
 .dsh-git-history-graph { position: absolute; top: 0; left: 0; pointer-events: none; }
 .dsh-git-history-graph path {
   fill: none;
   stroke: var(--dsh-lane, var(--dsw-alias-state-success-primary));
-  stroke-width: 1.4;
+  stroke-width: 2.2;
   stroke-linecap: round;
-  opacity: 0.55;
+  opacity: 0.7;
+  transition: opacity 120ms ease, stroke-width 120ms ease;
 }
+.dsh-git-history-graph.is-focused path { opacity: 0.2; }
+.dsh-git-history-graph.is-focused path.is-related { opacity: 1; stroke-width: 3; }
 .dsh-git-history-graph path.is-pending { stroke-dasharray: 3 3; opacity: 0.4; }
+.dsh-git-history-graph.is-focused path.is-pending.is-related { opacity: 1; }
 .dsh-git-history-graph path.is-lane-0, .dsh-git-card-dot.is-lane-0 { --dsh-lane: var(--dsw-alias-state-success-primary); }
 .dsh-git-history-graph path.is-lane-1, .dsh-git-card-dot.is-lane-1 { --dsh-lane: var(--dsw-alias-state-business-primary); }
 .dsh-git-history-graph path.is-lane-2, .dsh-git-card-dot.is-lane-2 { --dsh-lane: var(--dsw-alias-state-warn-primary); }
@@ -1438,7 +1474,7 @@ const GIT_CSS = `
 .dsh-git-dir-action:disabled { opacity: 0.4; cursor: default; }
 .dsh-git-chevron { flex: none; transition: transform 120ms var(--ds-ease-in-out); }
 .dsh-git-chevron.is-open { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .dsh-git-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .dsh-git-chevron, .dsh-git-history-graph path { transition: none; } }
 .dsh-git-view-toggle { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .dsh-git-view-button {
   display: inline-flex;
@@ -2098,6 +2134,8 @@ export function GitSplit({
   const [viewMode, setViewMode] = React.useState<'flat' | 'tree'>('flat')
   const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set())
   const [mergeTarget, setMergeTarget] = React.useState('')
+  const [rebaseChoices, setRebaseChoices] = React.useState<string[] | null>(null)
+  const rebaseMenuRef = React.useRef<HTMLDivElement | null>(null)
   const [editing, setEditing] = React.useState(false)
   const [wrap, setWrap] = React.useState(false)
   const [draft, setDraft] = React.useState('')
@@ -2198,6 +2236,7 @@ export function GitSplit({
     setMessage('')
     setNotice(null)
     setMergeTarget('')
+    setRebaseChoices(null)
     setPalette(null)
     setJumpLine(null)
     setPicked(new Set())
@@ -2244,6 +2283,24 @@ export function GitSplit({
       document.removeEventListener('keydown', escape)
     }
   }, [editorMenu])
+
+  React.useEffect(() => {
+    if (rebaseChoices === null) return () => {}
+    const close = (event: PointerEvent): void => {
+      if (rebaseMenuRef.current !== null && !rebaseMenuRef.current.contains(event.target as Node)) {
+        setRebaseChoices(null)
+      }
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setRebaseChoices(null)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [rebaseChoices])
 
   // The Issues tab reads its list on first show; that read also lets the Host
   // mint the one git-bug identity when the repository has none yet.
@@ -2816,6 +2873,20 @@ export function GitSplit({
         if (op === 'merge') {
           setNotice({ kind: 'ok', text: String(data.message ?? '') || t('git.merged', { ref: String(data.ref ?? '') }) })
         }
+        if (op === 'rebase') {
+          if (data.warning === 'no-main') {
+            setNotice({ kind: 'warn', text: t('git.rebaseNoTarget') })
+            return
+          }
+          if (data.warning === 'ambiguous' && Array.isArray(data.targets)) {
+            const targets = data.targets.filter((value: unknown): value is string => typeof value === 'string')
+            if (targets.length > 0) {
+              setRebaseChoices(targets)
+              return
+            }
+          }
+          setNotice({ kind: 'ok', text: String(data.message ?? '') || t('git.rebased', { ref: String(data.ref ?? '') }) })
+        }
         if (op === 'write') {
           setEditing(false)
           setDraft('')
@@ -3040,9 +3111,10 @@ export function GitSplit({
     x: index * HISTORY_COL + HISTORY_DOT,
     y: HISTORY_TOP + (laneByHash.get(commit.hash) ?? 0) * HISTORY_LANE,
   }]))
-  const graphHeight = HISTORY_TOP + Math.max(0, graph.lanes - 1) * HISTORY_LANE + 12
+  const graphHeight = HISTORY_TOP + Math.max(0, graph.lanes - 1) * HISTORY_LANE + 20
   const graphWidth = Math.max((ordered.length + 1) * HISTORY_COL, 1)
-  const edgePaths: Array<{ d: string; lane: number; dashed?: boolean }> = []
+  const relatedEdges = graphSelectionEdges(graph, current ? headHash || null : revision)
+  const edgePaths: Array<{ d: string; lane: number; dashed?: boolean; related?: boolean }> = []
   for (const edge of graph.edges) {
     const child = historyCommits[edge.fromRow]
     const parent = historyCommits[edge.toRow]
@@ -3052,6 +3124,7 @@ export function GitSplit({
     const mid = (from.x + to.x) / 2
     edgePaths.push({
       lane: edge.toLane,
+      related: relatedEdges?.has(edge.fromRow + ':' + edge.toRow) === true,
       d: 'M ' + from.x + ' ' + from.y + ' C ' + mid + ' ' + from.y + ', ' + mid + ' ' + to.y + ', ' + to.x + ' ' + to.y,
     })
   }
@@ -3059,7 +3132,11 @@ export function GitSplit({
   const oldestDot = oldest === undefined ? undefined : dots.get(oldest.hash)
   const oldestParent = oldest?.parents?.[0]
   if (oldestDot !== undefined && (oldestParent === undefined || !dots.has(oldestParent))) {
-    edgePaths.push({ lane: laneByHash.get(oldest.hash) ?? 0, d: 'M 0 ' + oldestDot.y + ' L ' + oldestDot.x + ' ' + oldestDot.y })
+    edgePaths.push({
+      lane: laneByHash.get(oldest.hash) ?? 0,
+      related: relatedEdges !== undefined,
+      d: 'M 0 ' + oldestDot.y + ' L ' + oldestDot.x + ' ' + oldestDot.y,
+    })
   }
   // Uncommitted work is not a commit, so HEAD joins it with a dashed lane.
   const headDot = headHash === '' ? undefined : dots.get(headHash)
@@ -3069,6 +3146,7 @@ export function GitSplit({
   if (headDot !== undefined && worktreeDot !== undefined) {
     edgePaths.push({
       lane: laneByHash.get(headHash) ?? 0,
+      related: relatedEdges !== undefined && (current || String(revision) === headHash),
       d: 'M ' + headDot.x + ' ' + headDot.y + ' L ' + worktreeDot.x + ' ' + worktreeDot.y,
       dashed: true,
     })
@@ -3580,7 +3658,7 @@ export function GitSplit({
               activeCommit === null
                 ? t('git.uncommitted')
                 : activeCommit.short + ' · ' + activeCommit.author + ' · ' + stamp(activeCommit.date))),
-          h('div', { className: 'dsh-git-head-actions' },
+          h('div', { className: 'dsh-git-head-actions', ref: rebaseMenuRef },
             h('span', { className: 'dsh-git-head-branch', title: repo.branch },
               h(BranchIcon, { size: 12 }),
               repo.branch === '' ? 'HEAD' : repo.branch),
@@ -3605,17 +3683,37 @@ export function GitSplit({
                 onClick: () => write('fetch', {}),
               },
               h('span', { className: 'dsh-git-action-icon', 'aria-hidden': true }, '↓'),
-              t('git.fetch'))))),
+              t('git.fetch')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-git-action',
+                title: t('git.rebase'),
+                'aria-label': t('git.rebase'),
+                disabled: busy !== null,
+                onClick: () => { setRebaseChoices(null); write('rebase', {}) },
+              },
+              h('span', { className: 'dsh-git-action-icon', 'aria-hidden': true }, '↻'),
+              t('git.rebase'))),
+            rebaseChoices === null
+              ? null
+              : h('div', { className: 'dsh-git-rebase-menu', role: 'menu', 'aria-label': t('git.rebasePick') },
+                  rebaseChoices.map((ref) => h('button', {
+                    key: ref,
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'dsh-git-rebase-item',
+                    onClick: () => { setRebaseChoices(null); write('rebase', { ref }) },
+                  }, ref))))),
         h('div', { className: 'dsh-git-history-rail', ref: railRef },
           h('div', { className: 'dsh-git-history-track', style: { width: graphWidth } },
             edgePaths.length === 0 ? null : h('svg', {
-              className: 'dsh-git-history-graph',
+              className: 'dsh-git-history-graph' + (relatedEdges === undefined ? '' : ' is-focused'),
               width: graphWidth,
               height: graphHeight,
               'aria-hidden': true,
             }, edgePaths.map((edge, index) => h('path', {
               key: index,
-              className: 'is-lane-' + edge.lane + (edge.dashed === true ? ' is-pending' : ''),
+              className: 'is-lane-' + edge.lane + (edge.dashed === true ? ' is-pending' : '') + (edge.related === true ? ' is-related' : ''),
               d: edge.d,
             }))),
             ordered.map((commit) => {

@@ -84,3 +84,33 @@ export function buildGraph(commits: GraphCommit[], laneCap = GRAPH_LANE_CAP): Gi
   const used = nodes.reduce((max, node) => Math.max(max, node.lane), 0) + 1
   return { nodes, edges, lanes: Math.min(used, cap) }
 }
+
+/**
+ * Edges that are part of a selected commit's own history path: its parent
+ * links plus the chain of first parents that follows it back to the oldest
+ * visible commit. `undefined` means no related-edge highlight is active.
+ */
+export function graphSelectionEdges(graph: GitGraph, selected: string | null): Set<string> | undefined {
+  if (selected === null) return undefined
+  const index = graph.nodes.findIndex((node) => node.hash === selected)
+  if (index === -1) return undefined
+  const related = new Set<string>()
+  const chain = new Set<number>([index])
+  for (let row = index; ; ) {
+    const node = graph.nodes[row]
+    if (node === undefined) break
+    const parent = graph.edges.find((edge) => edge.fromRow === row)
+    if (parent === undefined) break
+    related.add(parent.fromRow + ':' + parent.toRow)
+    if (!chain.has(parent.toRow)) {
+      chain.add(parent.toRow)
+      row = parent.toRow
+    } else {
+      break
+    }
+  }
+  for (const edge of graph.edges) {
+    if (edge.fromRow === index) related.add(edge.fromRow + ':' + edge.toRow)
+  }
+  return related
+}

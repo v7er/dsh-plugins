@@ -67,6 +67,7 @@ The right sidebar's Start guide shows **Files** only. The built-in browser and t
   - `workspace` — workspace title or path.
   - `status` — running, waiting, done, or idle.
   - `running` — total number of sessions running, across all workspaces.
+  - `jobs` — background jobs across every session and workspace. Clicking opens a body-portaled popover with the live count, a chevron per row that expands its retained output, and a two-press Stop control.
   - `time` — relative last update.
 - Unknown ids are ignored. Empty sections collapse.
 - Add a segment by extending `statusbarSegments` and the `segmentNodes` map in `src/client.ts`.

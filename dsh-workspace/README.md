@@ -4,7 +4,7 @@ Git split, editor tabs, and a git-bug issue board in one self-contained plugin.
 
 ## Parts
 
-- **Git split** (`src/git-view.ts`) — shadows `main.conversation` while the focused Session folder is inside a Git repository. Commit timeline, changed files, diff/file tabs with Shiki, stage/unstage/commit/push/fetch/merge, file edit, and the permanent **Issues** tab.
+- **Git split** (`src/git-view.ts`) — shadows `main.conversation` while the focused Session folder is inside a Git repository. Commit timeline with a taller, thicker lane graph, changed files, diff/file tabs with Shiki, stage/unstage/commit/push/fetch/rebase/merge, file edit, and the permanent **Issues** tab. Selecting a commit dims graph lines that are not on its history path.
 - **Editor tabs** — beside the Code tab, Neovim through ttyd or VS Code through a loopback proxy. Editors and their commands live in `config.json` under `editors`.
 - **Issues tab** — git-bug issues for the focused repository: list/kanban, labels, cycles as `cycle:<name>`, comments, and **Start AI**, which creates `.worktrees/issue-<short>` on `issue-<short>` and starts a Session there.
 - **Board** (`src/board-host.ts`, `src/board-client.ts`) — the dsh-linear board UI on a git-bug data source: Review / Queue / Done / Archive, cycles, turns, per-task worktrees, review diffs, and the `workspace_task` agent tool.
@@ -22,7 +22,7 @@ An uploaded dsh-enhance workspace logo also renders in the Git split header and 
 | Route | Purpose |
 |---|---|
 | `GET /dsh-workspace/git?op=repo\|changes\|diff\|grep\|file\|watch&cwd=` | repository reads |
-| `POST /dsh-workspace/git?op=stage\|unstage\|write\|commit\|push\|fetch\|merge&cwd=` | working-tree writes |
+| `POST /dsh-workspace/git?op=stage\|unstage\|write\|commit\|push\|fetch\|rebase\|merge&cwd=` | working-tree writes |
 | `GET\|POST /dsh-workspace/issues` | git-bug issues, comments, labels, status, Start AI |
 | `GET\|POST /dsh-workspace/editors` | editor availability and launch |
 | `GET\|POST /dsh-workspace/config` | plugin settings |

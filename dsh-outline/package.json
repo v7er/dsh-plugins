@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Outline documentation workspace in the left sidebar with a persistent webview and an MCP-powered chatbox.",
+  "description": "Outline documentation workspace in the left sidebar with a persistent webview and a chat that can find and update Outline documents.",
   "exports": {
     ".": "./index.ts",
     "./client": "./dist/client.js",

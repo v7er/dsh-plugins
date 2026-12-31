@@ -171,7 +171,7 @@ export function apply(ctx: any, config: any = {}) {
       statusbar: raw.statusbar !== false,
       statusbarSegments: raw.statusbarSegments !== null && typeof raw.statusbarSegments === 'object'
         ? raw.statusbarSegments
-        : { left: ['session'], center: ['cwd'], right: ['status', 'time'] },
+        : { left: ['session'], center: ['cwd'], right: ['status', 'running', 'jobs', 'time'] },
       virtualGroups: raw.virtualGroups !== false,
       splitPanes: raw.splitPanes !== false,
       rightbar: raw.rightbar !== false,

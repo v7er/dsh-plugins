@@ -1,6 +1,6 @@
 /**
- * dsh-outline Host half: Outline workspace URL for the left-sidebar webview,
- * plus the MCP-backed chat state behind the floating chatbox.
+ * dsh-outline Host half: Outline workspace URL for the left-sidebar webview
+ * plus the small chat engine behind the Outline chat box.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -15,6 +15,7 @@ import {
   type DisplayMessage,
   type LlmService,
   type StoredChat,
+  type WebService,
 } from './src/chat-host.ts'
 
 export const name = 'dsh-outline'
@@ -147,6 +148,19 @@ function resolveModel(ctx: Scope, config: Config): { provider: string; model: st
   throw new Error('No default model is available. Pick a model in DSH or set provider and model in the dsh-outline config.')
 }
 
+function webServiceOf(ctx: Scope): WebService | undefined {
+  const web = ctx.get('web')
+  if (!isRecord(web)) return undefined
+  const service: WebService = {}
+  if (typeof web.search === 'function') {
+    service.search = web.search.bind(web) as WebService['search']
+  }
+  if (typeof web.fetch === 'function') {
+    service.fetch = web.fetch.bind(web) as WebService['fetch']
+  }
+  return service.search === undefined && service.fetch === undefined ? undefined : service
+}
+
 function isDisplayMessage(value: unknown): value is DisplayMessage {
   return isRecord(value)
     && (value.role === 'user' || value.role === 'assistant')
@@ -207,7 +221,7 @@ async function processChat(
   config: Config,
   text: string,
   externalSignal?: AbortSignal,
-): Promise<{ reply: string; messages: DisplayMessage[]; tools: ChatToolAction[] }> {
+): Promise<{ reply: string; messages: DisplayMessage[]; tools: ChatToolAction[]; changed: boolean }> {
   const message = text.trim()
   if (message === '') throw new Error('Message is empty.')
   if (message.length > MAX_MESSAGE_CHARS) throw new Error(`Message is too long (max ${MAX_MESSAGE_CHARS} characters).`)
@@ -227,6 +241,7 @@ async function processChat(
     }
     const model = resolveModel(ctx, config)
     const current = loadChat()
+    const web = webServiceOf(ctx)
     const result = await runChatTurn(
       {
         baseUrl: baseUrlOf(config),
@@ -235,6 +250,7 @@ async function processChat(
         model: model.model,
         ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
         llm: llm as unknown as LlmService,
+        ...(web === undefined ? {} : { web }),
         ...(config.systemPrompt === undefined ? {} : { systemPrompt: config.systemPrompt }),
       },
       current.history,
@@ -251,7 +267,7 @@ async function processChat(
       ].slice(-200),
     }
     saveChat(next)
-    return { reply: result.reply, messages: next.visible, tools }
+    return { reply: result.reply, messages: next.visible, tools, changed: result.changed }
   } finally {
     clearTimeout(timeout)
     externalSignal?.removeEventListener('abort', abort)
@@ -260,11 +276,8 @@ async function processChat(
 }
 
 export function apply(ctx: Scope, config: Config = {}): void {
-  /**
-   * Status is intentionally cheap. The browser webview loads the Outline URL
-   * directly; Caddy injects the local Outline session header so the frame is
-   * signed in without a second login screen.
-   */
+  const baseUrl = baseUrlOf(config)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/dsh-outline/state',
@@ -274,7 +287,7 @@ export function apply(ctx: Scope, config: Config = {}): void {
         return
       }
       sendJson(response, 200, {
-        url: baseUrlOf(config),
+        url: baseUrl,
         messages: loadChat().visible,
         ready: isChatReady(ctx, config),
       })
@@ -346,7 +359,7 @@ export function apply(ctx: Scope, config: Config = {}): void {
     if (commands === undefined) return
     scope.effect(() => commands.register({
       name: 'outline',
-      description: 'Check Outline, chat with it through MCP, or clear the chat',
+      description: 'Check Outline, chat in the Outline tab, or clear the chat',
       input: { hint: '<status|chat|clear>' },
       handler: async ({ rawInput, signal }) => {
         const parts = rawInput.trim().split(/\s+/).filter(part => part !== '')
@@ -357,10 +370,11 @@ export function apply(ctx: Scope, config: Config = {}): void {
           return {
             kind: 'success',
             text: [
-              `Outline: ${baseUrlOf(config)}`,
-              `MCP chat: ${ready ? 'ready' : 'not ready'}`,
+              `Outline: ${baseUrl}`,
+              `Chat: ${ready ? 'ready' : 'not ready'}`,
               ...(model === '' ? [] : [`Model: ${model}`]),
-              ...(apiKeyOf(config) === '' ? ['API key: missing'] : []),
+              ...(apiKeyOf(config) === '' ? ['Outline API key: missing'] : []),
+              `Web tools: ${webServiceOf(ctx) === undefined ? 'unavailable' : 'available'}`,
             ].join('\n'),
           }
         }

@@ -1,12 +1,13 @@
 /**
  * dsh-outline Client half: the Outline row in the left sidebar, a persistent
- * Outline webview over the main panel, and a floating MCP chatbox.
+ * Outline webview over the main panel, and a small chat box inside that panel.
  *
  * The webview is deliberately kept outside the main `keyed` slot: DSH unmounts
  * a keyed panel when another panel is selected, while a `shell.overlay` entry
  * stays mounted. The main slot only measures the reserved rectangle and the
  * overlay positions the same iframe over it, so navigating away never reloads
- * Outline.
+ * Outline. The chat controls live inside that rectangle, so they are visible
+ * only while the Outline tab is selected.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
@@ -35,14 +36,15 @@ const en: Record<string, string> = {
   'frame.error': 'Outline could not load: {message}',
   retry: 'Retry',
   'chat.open': 'Open Outline chat',
+  reload: 'Reload Outline',
   'chat.close': 'Close Outline chat',
   'chat.title': 'Outline chat',
   'chat.clear': 'Clear chat',
-  'chat.placeholder': 'Ask Outline to create a collection or document…',
+  'chat.placeholder': 'Ask Outline to find or update a document…',
   'chat.send': 'Send',
   'chat.sending': 'Sending…',
   'chat.thinking': 'Working with Outline…',
-  'chat.empty': 'Ask Outline to create a collection or document, or to search your workspace.',
+  'chat.empty': 'Ask Outline to find or update a document, or ask a question. Web search is used only when it helps.',
   'chat.notReady': 'Outline chat is not ready. Check the Outline API key and the selected model.',
   'chat.error': 'Outline chat failed: {message}',
   'chat.clearError': 'Could not clear chat: {message}',
@@ -58,14 +60,15 @@ const zh: Record<string, string> = {
   'frame.error': 'Outline 加载失败：{message}',
   retry: '重试',
   'chat.open': '打开 Outline 聊天框',
+  reload: '刷新 Outline',
   'chat.close': '关闭 Outline 聊天框',
   'chat.title': 'Outline 聊天框',
   'chat.clear': '清空对话',
-  'chat.placeholder': '让 Outline 创建集合或文档…',
+  'chat.placeholder': '让 Outline 查找或更新文档…',
   'chat.send': '发送',
   'chat.sending': '发送中…',
   'chat.thinking': '正在操作 Outline…',
-  'chat.empty': '让 Outline 创建集合或文档，或搜索你的工作区。',
+  'chat.empty': '让 Outline 查找或更新文档，或直接提问。需要时会搜索网页。',
   'chat.notReady': 'Outline 聊天框尚未就绪。请检查 Outline API 密钥和所选模型。',
   'chat.error': 'Outline 聊天失败：{message}',
   'chat.clearError': '清空聊天失败：{message}',
@@ -81,9 +84,11 @@ const CSS = `
 .dsho-frame-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 24px; box-sizing: border-box; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; text-align: center; }
 .dsho-frame-state button, .dsho-ghost { height: 28px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; }
 .dsho-frame-state button:hover, .dsho-ghost:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.dsho-chat-launcher { position: fixed; right: 16px; bottom: 16px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9999px; background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-inverted); box-shadow: var(--dsw-elevation-panel); cursor: pointer; pointer-events: auto; transition: opacity 120ms var(--ds-ease-in-out); }
+.dsho-chat-launcher { position: absolute; right: 16px; bottom: 16px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9999px; background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-inverted); box-shadow: var(--dsw-elevation-panel); cursor: pointer; pointer-events: auto; transition: opacity 120ms var(--ds-ease-in-out); }
 .dsho-chat-launcher:hover { opacity: 0.9; }
-.dsho-chat { position: fixed; right: 16px; bottom: 60px; z-index: 2; display: flex; flex-direction: column; width: 380px; max-width: calc(100vw - 32px); height: min(520px, calc(100vh - 96px)); box-sizing: border-box; overflow: hidden; background: var(--dsw-alias-bg-layer-3); border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg); box-shadow: var(--dsw-elevation-prominent); pointer-events: auto; }
+.dsho-reload { position: absolute; right: 60px; bottom: 16px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9999px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); box-shadow: var(--dsw-elevation-panel); cursor: pointer; pointer-events: auto; transition: opacity 120ms var(--ds-ease-in-out); }
+.dsho-reload:hover { opacity: 0.9; }
+.dsho-chat { position: absolute; right: 16px; bottom: 60px; z-index: 2; display: flex; flex-direction: column; width: 380px; max-width: calc(100% - 32px); height: min(520px, calc(100% - 72px)); box-sizing: border-box; overflow: hidden; background: var(--dsw-alias-bg-layer-3); border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg); box-shadow: var(--dsw-elevation-prominent); pointer-events: auto; }
 .dsho-chat-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dsho-chat-title { flex: 1; min-width: 0; margin: 0; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; }
 .dsho-chat-note { margin: 0; padding: 8px 12px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
@@ -105,10 +110,10 @@ const CSS = `
 .dsho-send:hover:not(:disabled) { opacity: 0.9; }
 .dsho-send:disabled { opacity: 0.5; cursor: default; }
 .dsho-ghost:disabled { opacity: 0.5; cursor: default; }
-.dsho-frame-state button:focus-visible, .dsho-ghost:focus-visible, .dsho-chat-launcher:focus-visible, .dsho-chat-input:focus-visible, .dsho-send:focus-visible, .dsho-icon-button:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsho-frame-state button:focus-visible, .dsho-ghost:focus-visible, .dsho-chat-launcher:focus-visible, .dsho-reload:focus-visible, .dsho-chat-input:focus-visible, .dsho-send:focus-visible, .dsho-icon-button:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .dsho-icon-button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .dsho-icon-button:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-@media (prefers-reduced-motion: reduce) { .dsho-chat-launcher { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .dsho-chat-launcher, .dsho-reload { transition: none; } }
 `
 
 type ToolAction = { name: string; ok: boolean }
@@ -209,6 +214,17 @@ function ChatIcon({ size = 18 }: { size?: number }): React.ReactElement {
   )
 }
 
+/** A circular arrow for the Outline webview reload button. */
+function ReloadIcon(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+      strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+      <path d="M20 4v5h-5" />
+    </svg>
+  )
+}
+
 function CloseIcon(): React.ReactElement {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
@@ -258,14 +274,15 @@ interface OutlineChatProps {
   loadError: string | null
   onMessages: (messages: ChatMsg[]) => void
   onSync: () => void
+  onOutlineChanged: () => void
 }
 
 /**
- * The floating chatbox. It stays mounted with the overlay, so conversation
+ * The Outline chat box. It stays mounted with the overlay, so conversation
  * state and the open panel survive every main-panel navigation.
  */
 function OutlineChat({
-  t, open, onOpen, onClose, messages, ready, loadError, onMessages, onSync,
+  t, open, onOpen, onClose, messages, ready, loadError, onMessages, onSync, onOutlineChanged,
 }: OutlineChatProps): React.ReactElement {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -309,6 +326,7 @@ function OutlineChat({
       }
       if (!isRecord(data) || !Array.isArray(data.messages)) throw new Error('Outline chat returned an invalid response.')
       onMessages(data.messages.filter(isChatMessage))
+      if (data.changed === true) onOutlineChanged()
       onSync()
     } catch (sendError) {
       setError(errorMessage(sendError))
@@ -446,7 +464,7 @@ function OutlineChat({
   )
 }
 
-/** Always-mounted overlay: persistent iframe plus chatbox. */
+/** Always-mounted overlay: persistent iframe, with the chat inside its rectangle. */
 function OutlineOverlay({ t }: { t: Translate }): React.ReactElement {
   const rect = useFrameRect()
   const [url, setUrl] = useState<string | null>(null)
@@ -455,6 +473,7 @@ function OutlineOverlay({ t }: { t: Translate }): React.ReactElement {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let live = true
@@ -485,29 +504,40 @@ function OutlineOverlay({ t }: { t: Translate }): React.ReactElement {
     )
   }, [])
 
+  const reload = React.useCallback((): void => { setReloadKey(value => value + 1) }, [])
   const visible = rect !== null
   const frameStyle: React.CSSProperties = rect === null
     ? { display: 'none' }
     : { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
 
   return (
-    <>
-      <div className="dsho-frame" style={frameStyle} aria-hidden={!visible}>
-        {url !== null ? (
-          <iframe
-            src={url}
-            title={t('frame.title')}
-            allow="clipboard-read; clipboard-write; fullscreen"
-          />
-        ) : loadError !== null ? (
-          <div className="dsho-frame-state">
-            <span>{format(t, 'frame.error', { message: loadError })}</span>
-            <button type="button" onClick={() => setAttempt(value => value + 1)}>{t('retry')}</button>
-          </div>
-        ) : (
-          <div className="dsho-frame-state">{t('loading')}</div>
-        )}
-      </div>
+    <div className="dsho-frame" style={frameStyle} aria-hidden={!visible}>
+      {url !== null ? (
+        <iframe
+          key={reloadKey}
+          src={url}
+          title={t('frame.title')}
+          allow="clipboard-read; clipboard-write; fullscreen"
+        />
+      ) : loadError !== null ? (
+        <div className="dsho-frame-state">
+          <span>{format(t, 'frame.error', { message: loadError })}</span>
+          <button type="button" onClick={() => setAttempt(value => value + 1)}>{t('retry')}</button>
+        </div>
+      ) : (
+        <div className="dsho-frame-state">{t('loading')}</div>
+      )}
+      {url !== null ? (
+        <button
+          type="button"
+          className="dsho-reload"
+          aria-label={t('reload')}
+          title={t('reload')}
+          onClick={reload}
+        >
+          <ReloadIcon />
+        </button>
+      ) : null}
       <OutlineChat
         t={t}
         open={open}
@@ -518,8 +548,9 @@ function OutlineOverlay({ t }: { t: Translate }): React.ReactElement {
         loadError={loadError}
         onMessages={setMessages}
         onSync={sync}
+        onOutlineChanged={reload}
       />
-    </>
+    </div>
   )
 }
 

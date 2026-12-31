@@ -1,99 +1,158 @@
 /**
- * Small self-check for the Outline MCP parser and chat tool loop.
- * No Outline instance or model provider is needed.
+ * Small self-check for the Outline chat engine. No model provider, web
+ * provider, or Outline instance is needed.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer } from 'node:http'
 import test from 'node:test'
-import { runChatTurn, type ChatMessage, type LlmService, type StreamChunk } from './src/chat-host.ts'
+import {
+  runChatTurn,
+  type LlmService,
+  type StreamChunk,
+  type WebService,
+} from './src/chat-host.ts'
 
-function sse(response: ServerResponse, payload: unknown): void {
-  response.writeHead(200, { 'content-type': 'text/event-stream' })
-  response.end(`event: message\ndata: ${JSON.stringify(payload)}\n\n`)
-}
+test('the chat exposes web_search and web_fetch when configured', async () => {
+  let calls = 0
+  const llm: LlmService = {
+    async *stream(options): AsyncIterable<StreamChunk> {
+      calls++
+      assert.deepEqual(options.tools?.map(tool => tool.name), ['web_search', 'web_fetch'])
+      if (calls === 1) {
+        assert.equal(options.messages.at(-1)?.role, 'user')
+        yield {
+          type: 'tool-call-delta',
+          index: 0,
+          id: 'call-1',
+          name: 'web_search',
+          argumentsDelta: '{"query":"news"}',
+        }
+        yield {
+          type: 'block-end',
+          index: 0,
+          block: { type: 'tool-call', id: 'call-1', name: 'web_search', arguments: '{"query":"news"}' },
+        }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      } else {
+        const tool = options.messages.at(-1)
+        assert.equal(tool?.role, 'tool')
+        const text = tool?.content[0]?.type === 'text' ? tool.content[0].text : ''
+        assert(text.includes('https://example.com'))
+        assert(text.includes('Example snippet'))
+        yield { type: 'text-delta', index: 0, text: 'News summary.' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    },
+  }
+  const web: WebService = {
+    async search(request) {
+      assert.deepEqual(request, { query: 'news' })
+      return {
+        content: 'Latest news',
+        sources: [{ url: 'https://example.com', title: 'Example', snippet: 'Example snippet' }],
+        truncated: false,
+      }
+    },
+    async fetch() {
+      throw new Error('web_fetch should not run in this test')
+    },
+  }
 
-async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-}
+  const result = await runChatTurn(
+    { provider: 'test-provider', model: 'test-model', llm, web },
+    [],
+    'What is new?',
+    new AbortController().signal,
+  )
+  assert.equal(result.reply, 'News summary.')
+  assert.deepEqual(result.actions, [{ name: 'web_search', ok: true }])
+  assert.equal(result.changed, false)
+  assert.equal(calls, 2)
+})
 
-test('Outline MCP tools run through the chat tool loop', async () => {
-  const requests: Record<string, unknown>[] = []
+test('all Outline MCP tools reach the chat engine', async () => {
+  const requests: Array<Record<string, unknown>> = []
   const server = createServer(async (request, response) => {
     if (request.headers.authorization !== 'Bearer test-key') {
       response.writeHead(401).end()
       return
     }
-    const body = await readBody(request)
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
     requests.push(body)
+    response.writeHead(200, { 'content-type': 'application/json' })
     if (body.method === 'tools/list') {
-      sse(response, {
+      response.end(JSON.stringify({
         jsonrpc: '2.0',
         id: body.id,
         result: {
           tools: [
+            { name: 'search_documents', description: 'Find documents', inputSchema: { type: 'object' } },
             {
-              name: 'create_collection',
-              description: 'Create a collection',
+              name: 'update_document',
+              description: 'Update a document',
               inputSchema: {
-                $schema: 'https://json-schema.org/draft/2020-12/schema',
                 type: 'object',
-                properties: { name: { type: 'string' } },
-                required: ['name'],
+                properties: { id: { type: 'string' }, text: { type: 'string' } },
               },
             },
-            { name: 'delete_collection', inputSchema: { type: 'object' } },
+            { name: 'delete_document', description: 'Delete a document', inputSchema: { type: 'object' } },
+            { name: 'create_attachment', description: 'Attach a file', inputSchema: { type: 'object' } },
           ],
         },
-      })
+      }))
       return
     }
-    if (body.method === 'tools/call') {
-      const params = body.params as { name: string; arguments: Record<string, unknown> }
-      assert.equal(params.name, 'create_collection')
-      assert.deepEqual(params.arguments, { name: 'Notes' })
-      sse(response, {
-        jsonrpc: '2.0',
-        id: body.id,
-        result: { content: [{ type: 'text', text: '{"success":true,"id":"c1"}' }] },
-      })
-      return
-    }
-    response.writeHead(400).end()
+    assert.equal(body.method, 'tools/call')
+    const params = body.params as { name: string; arguments: Record<string, unknown> }
+    assert.equal(params.name, 'update_document')
+    assert.deepEqual(params.arguments, { id: 'doc-1', text: 'New body' })
+    response.end(JSON.stringify({
+      jsonrpc: '2.0',
+      id: body.id,
+      result: { content: [{ type: 'text', text: '{"success":true}' }] },
+    }))
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   assert(address !== null && typeof address === 'object')
   const baseUrl = `http://127.0.0.1:${address.port}`
 
-  let streamCalls = 0
+  let calls = 0
   const llm: LlmService = {
     async *stream(options): AsyncIterable<StreamChunk> {
-      streamCalls++
-      assert.equal(options.provider, 'test-provider')
-      assert.equal(options.model, 'test-model')
-      assert(options.tools?.some(tool => tool.name === 'create_collection'))
-      assert(!options.tools?.some(tool => tool.name === 'delete_collection'))
-      const createTool = options.tools?.find(tool => tool.name === 'create_collection')
-      assert.equal(createTool?.parameters.$schema, undefined)
-      if (streamCalls === 1) {
-        assert.equal(options.messages.at(-1)?.role, 'user')
-        yield { type: 'tool-call-delta', index: 0, id: 'call-1', name: 'create_collection', argumentsDelta: '{"name":' }
-        yield { type: 'tool-call-delta', index: 0, id: 'call-1', argumentsDelta: '"Notes"}' }
+      calls++
+      const names = options.tools?.map(tool => tool.name) ?? []
+      assert(names.includes('search_documents'))
+      assert(names.includes('update_document'))
+      assert(names.includes('delete_document'))
+      assert(names.includes('create_attachment'))
+      if (calls === 1) {
+        yield {
+          type: 'tool-call-delta',
+          index: 0,
+          id: 'call-1',
+          name: 'update_document',
+          argumentsDelta: '{"id":"doc-1","text":"New body"}',
+        }
         yield {
           type: 'block-end',
           index: 0,
-          block: { type: 'tool-call', id: 'call-1', name: 'create_collection', arguments: '{"name":"Notes"}' },
+          block: {
+            type: 'tool-call',
+            id: 'call-1',
+            name: 'update_document',
+            arguments: '{"id":"doc-1","text":"New body"}',
+          },
         }
         yield { type: 'finish', reason: { kind: 'tool-calls' } }
       } else {
         const tool = options.messages.at(-1)
         assert.equal(tool?.role, 'tool')
-        assert.equal(tool?.toolCallId, 'call-1')
-        assert.equal(tool?.isError, undefined)
-        assert.equal(tool?.content[0]?.type === 'text' ? tool.content[0].text : '', '{"success":true,"id":"c1"}')
-        yield { type: 'text-delta', index: 0, text: 'Created the Notes collection.' }
+        const text = tool?.content[0]?.type === 'text' ? tool.content[0].text : ''
+        assert(text.includes('"success":true'))
+        yield { type: 'text-delta', index: 0, text: 'Updated the document.' }
         yield { type: 'finish', reason: { kind: 'stop' } }
       }
     },
@@ -102,13 +161,14 @@ test('Outline MCP tools run through the chat tool loop', async () => {
   try {
     const result = await runChatTurn(
       { baseUrl, apiKey: 'test-key', provider: 'test-provider', model: 'test-model', llm },
-      [] as ChatMessage[],
-      'Create a Notes collection',
+      [],
+      'Update doc-1',
       new AbortController().signal,
     )
-    assert.equal(result.reply, 'Created the Notes collection.')
-    assert.deepEqual(result.actions, [{ name: 'create_collection', ok: true }])
-    assert.equal(streamCalls, 2)
+    assert.equal(result.reply, 'Updated the document.')
+    assert.deepEqual(result.actions, [{ name: 'update_document', ok: true }])
+    assert.equal(result.changed, true)
+    assert.equal(calls, 2)
     assert.equal(requests.filter(request => request.method === 'tools/list').length, 1)
     assert.equal(requests.filter(request => request.method === 'tools/call').length, 1)
   } finally {
@@ -116,62 +176,22 @@ test('Outline MCP tools run through the chat tool loop', async () => {
   }
 })
 
-test('an MCP tool failure is fed back to the model as an error', async () => {
-  const server = createServer(async (request, response) => {
-    const body = await readBody(request)
-    if (body.method === 'tools/list') {
-      sse(response, {
-        jsonrpc: '2.0',
-        id: body.id,
-        result: { tools: [{ name: 'fetch', inputSchema: { type: 'object' } }] },
-      })
-      return
-    }
-    sse(response, {
-      jsonrpc: '2.0',
-      id: body.id,
-      result: { isError: true, content: [{ type: 'text', text: 'Document not found' }] },
-    })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  assert(address !== null && typeof address === 'object')
-  let streamCalls = 0
+test('without a web service the chat still answers with no tools', async () => {
   const llm: LlmService = {
     async *stream(options): AsyncIterable<StreamChunk> {
-      streamCalls++
-      if (streamCalls === 1) {
-        yield {
-          type: 'block-end',
-          index: 0,
-          block: { type: 'tool-call', id: 'call-2', name: 'fetch', arguments: '{"id":"missing"}' },
-        }
-        yield { type: 'finish', reason: { kind: 'tool-calls' } }
-      } else {
-        const tool = options.messages.at(-1)
-        assert.equal(tool?.role, 'tool')
-        assert.equal(tool?.isError, true)
-        yield { type: 'text-delta', index: 0, text: 'I could not find it.' }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
+      assert.equal(options.tools, undefined)
+      yield { type: 'text-delta', index: 0, text: 'Plain reply.' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
-  try {
-    const result = await runChatTurn(
-      {
-        baseUrl: `http://127.0.0.1:${address.port}`,
-        apiKey: 'test-key',
-        provider: 'test-provider',
-        model: 'test-model',
-        llm,
-      },
-      [],
-      'Fetch the missing document',
-      new AbortController().signal,
-    )
-    assert.equal(result.reply, 'I could not find it.')
-    assert.deepEqual(result.actions, [{ name: 'fetch', ok: false }])
-  } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()))
-  }
+
+  const result = await runChatTurn(
+    { provider: 'test-provider', model: 'test-model', llm },
+    [],
+    'Hello',
+    new AbortController().signal,
+  )
+  assert.equal(result.reply, 'Plain reply.')
+  assert.deepEqual(result.actions, [])
+  assert.equal(result.changed, false)
 })

@@ -519,6 +519,25 @@ async function gitRefs(root: string): Promise<Map<string, GitRefName[]>> {
   return parseRefs(output)
 }
 
+/** Remote `main` branches to rebase onto; local `main` is the fallback. */
+async function gitRebaseTargets(root: string, branch: string): Promise<string[]> {
+  const refs = [...(await gitRefs(root)).values()].flat()
+  const remoteRefs = new Set(refs.filter((ref) => ref.kind === 'remote').map((ref) => ref.name))
+  let remoteNames: string[] = []
+  try {
+    remoteNames = (await runGit(root, ['remote'])).split('\n').filter((name) => name !== '')
+  } catch {
+    // A repository with no remotes has no remote main to pick.
+  }
+  const remotes = remoteNames
+    .map((name) => name + '/main')
+    .filter((name) => remoteRefs.has(name))
+    .sort((left, right) => (left === 'origin/main' ? -1 : right === 'origin/main' ? 1 : left.localeCompare(right)))
+  if (remotes.length > 0) return remotes
+  if (branch !== 'main' && refs.some((ref) => ref.kind === 'branch' && ref.name === 'main')) return ['main']
+  return []
+}
+
 /** Recent commits, newest first; an unborn branch has none. */
 async function gitLog(root: string): Promise<GitCommitInfo[]> {
   let output = ''
@@ -1128,6 +1147,35 @@ export function apply(ctx: any, config: any = {}) {
               throw new Error('bad ref')
             }
             const output = await runGit(repo.root, ['merge', '--no-edit', ref], 120_000)
+            const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
+            sendJson(res, 200, { ok: true, ref, message })
+            return
+          }
+          if (op === 'rebase') {
+            let ref = typeof body.ref === 'string' ? body.ref : ''
+            if (ref === '') {
+              const targets = await gitRebaseTargets(repo.root, repo.branch)
+              if (targets.length === 0) {
+                sendJson(res, 200, { ok: false, warning: 'no-main' })
+                return
+              }
+              if (targets.length > 1) {
+                sendJson(res, 200, { ok: false, warning: 'ambiguous', targets })
+                return
+              }
+              ref = targets[0]
+            }
+            if (!/^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,200}$/u.test(ref) || ref.includes('..')) {
+              throw new Error('bad ref')
+            }
+            let output = ''
+            try {
+              output = await runGit(repo.root, ['rebase', ref], 120_000)
+            } catch (error) {
+              // shortcut: auto-abort conflicts, add in-pane conflict resolution if needed
+              await runGit(repo.root, ['rebase', '--abort']).catch(() => {})
+              throw error
+            }
             const message = output.trim().split('\n').map((line) => line.trim()).filter((line) => line !== '').pop() ?? ''
             sendJson(res, 200, { ok: true, ref, message })
             return

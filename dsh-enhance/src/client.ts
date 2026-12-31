@@ -1,6 +1,8 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { Command } from 'cmdk'
 import { FlowView } from './flow-view'
+import { jobPanelPlacement } from './jobs-panel'
 
 const h: any = React.createElement
 const NS = 'dshEnhance'
@@ -65,6 +67,24 @@ let paletteContext: any = null
       'statusbar.waiting': 'Waiting',
       'statusbar.done': 'Done',
       'statusbar.idle': 'Idle',
+      'jobs.title': 'Background jobs',
+      'jobs.count': 'Jobs {count}',
+      'jobs.empty': 'No background jobs running',
+      'jobs.closePanel': 'Close job list',
+      'jobs.closeJob': 'Stop',
+      'jobs.closeJobConfirm': 'Confirm stop',
+      'jobs.closeJobTitle': 'Stop job: {label}',
+      'jobs.closeFailed': 'Could not stop this job',
+      'jobs.showOutput': 'Show output',
+      'jobs.hideOutput': 'Hide output',
+      'jobs.outputLabel': 'Output of {label}',
+      'jobs.outputEmpty': 'No output yet',
+      'jobs.outputGap': 'Earlier output was dropped',
+      'jobs.status.running': 'Running',
+      'jobs.status.stopping': 'Stopping',
+      'jobs.status.completed': 'Completed',
+      'jobs.status.killed': 'Closed',
+      'jobs.status.failed': 'Failed',
       'browser.title': 'Workspaces',
       'browser.search': 'Search workspaces',
       'browser.newSession': 'New session',
@@ -239,6 +259,24 @@ let paletteContext: any = null
       'statusbar.waiting': '等待中',
       'statusbar.done': '完成',
       'statusbar.idle': '空闲',
+      'jobs.title': '后台任务',
+      'jobs.count': '任务 {count}',
+      'jobs.empty': '没有正在运行的后台任务',
+      'jobs.closePanel': '关闭任务列表',
+      'jobs.closeJob': '停止',
+      'jobs.closeJobConfirm': '确认停止',
+      'jobs.closeJobTitle': '停止任务：{label}',
+      'jobs.closeFailed': '无法停止此任务',
+      'jobs.showOutput': '显示输出',
+      'jobs.hideOutput': '隐藏输出',
+      'jobs.outputLabel': '{label} 的输出',
+      'jobs.outputEmpty': '暂无输出',
+      'jobs.outputGap': '更早的输出已丢弃',
+      'jobs.status.running': '运行中',
+      'jobs.status.stopping': '正在停止',
+      'jobs.status.completed': '已完成',
+      'jobs.status.killed': '已关闭',
+      'jobs.status.failed': '失败',
       'browser.title': '工作区',
       'browser.search': '搜索工作区',
       'browser.newSession': '新建会话',
@@ -532,7 +570,7 @@ let paletteContext: any = null
     // Status line config is data, not code: segments are ids rendered in order.
     // Add a segment by extending `statusbarSegments` and `segmentNodes` below.
     const statusbarStore = (() => {
-      let state: any = { enabled: true, left: ['session'], center: ['cwd'], right: ['status', 'running', 'time'] }
+      let state: any = { enabled: true, left: ['session'], center: ['cwd'], right: ['status', 'running', 'jobs', 'time'] }
       const listeners = new Set<() => void>()
       const emit = () => { for (const listener of listeners) listener() }
       const set = (patch) => { state = { ...state, ...patch }; emit() }
@@ -711,7 +749,7 @@ let paletteContext: any = null
         : null)
     }
 
-    function StatusBar({ t, useSessions, usePanelInfo, useWorkspaces, useSessionStatus, openPath }) {
+    function StatusBar({ t, useSessions, usePanelInfo, useWorkspaces, useSessionStatus, openPath, useJobs, watchRows, observe, killJob }) {
       const config = React.useSyncExternalStore(statusbarStore.subscribe, statusbarStore.get)
       const panelActive = usePanelInfo((info) => info.activePanelId !== null)
       const sessions = useSessions((state) => state)
@@ -750,6 +788,7 @@ let paletteContext: any = null
           style: { color: runningCount > 0 ? statusColor('running') : undefined },
         }, t('statusbar.runningCount', { count: runningCount })),
         time: summary === undefined ? '' : relativeTime(summary.updatedAt),
+        jobs: h(JobsButton, { t, useJobs, sessionIds: Object.keys(sessions.byId), watchRows, observe, killJob }),
       }
       const renderSection = (ids, align) => {
         const parts = (Array.isArray(ids) ? ids : [])
@@ -772,6 +811,297 @@ let paletteContext: any = null
     function BottomBar(props) {
       return h(React.Fragment, null, h(StatusBar, props), h(GlobalBar, props))
     }
+
+    /**
+     * Global background-job indicator: watches the job roster of every known
+     * session and shows the live count. Clicking opens a portaled popover
+     * listing the running jobs across all sessions and workspaces; each row
+     * can stop its job.
+     */
+    function JobsButton({ t, useJobs, sessionIds, watchRows, observe, killJob }) {
+      const jobs = useJobs((state) => state)
+      const [open, setOpen] = React.useState(false)
+      const [now, setNow] = React.useState(() => Date.now())
+      const [killState, setKillState] = React.useState(null)
+      const [failure, setFailure] = React.useState(null)
+      const [expandedKey, setExpandedKey] = React.useState(null)
+      const rootRef = React.useRef(null)
+      const panelRef = React.useRef(null)
+      const triggerRef = React.useRef(null)
+      const [panelPlacement, setPanelPlacement] = React.useState(null)
+      const ids = Array.isArray(sessionIds) ? sessionIds : []
+      const idsKey = ids.join('\n')
+
+      React.useEffect(() => {
+        if (typeof watchRows !== 'function') return
+        const releases = ids.map((id) => watchRows(id))
+        return () => { for (const release of releases) release() }
+      }, [idsKey, watchRows])
+
+      React.useLayoutEffect(() => {
+        if (!open) { setPanelPlacement(null); return }
+        const place = () => {
+          const rect = triggerRef.current?.getBoundingClientRect?.()
+          if (rect === undefined) return
+          setPanelPlacement(jobPanelPlacement(rect, { width: window.innerWidth, height: window.innerHeight }))
+        }
+        place()
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        return () => {
+          window.removeEventListener('resize', place)
+          window.removeEventListener('scroll', place, true)
+        }
+      }, [open])
+
+      React.useEffect(() => {
+        if (!open) return
+        const onPointer = (event) => {
+          const inside = rootRef.current?.contains(event.target)
+            || panelRef.current?.contains(event.target)
+          if (!inside) setOpen(false)
+        }
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          setOpen(false)
+          triggerRef.current?.focus?.()
+        }
+        document.addEventListener('pointerdown', onPointer)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('pointerdown', onPointer)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+
+      const rows = React.useMemo(() => {
+        const all = []
+        for (const [sessionId, list] of Object.entries(jobs.rows ?? {})) {
+          for (const job of Array.isArray(list) ? list : []) {
+            if (job.status === 'running' || job.status === 'stopping') all.push({ sessionId, job })
+          }
+        }
+        return all
+      }, [jobs])
+
+      const expandedRowKey = rows.find(({ sessionId, job }) => sessionId + ':' + String(job.id) === expandedKey)
+      React.useEffect(() => {
+        if (expandedKey === null) return
+        if (expandedRowKey === undefined) { setExpandedKey(null); return }
+        if (typeof observe !== 'function') return
+        return observe(expandedRowKey.sessionId, expandedRowKey.job.id)
+      }, [expandedKey, expandedRowKey?.sessionId, expandedRowKey?.job.id, observe])
+
+      React.useEffect(() => {
+        if (!open || rows.length === 0) return
+        setNow(Date.now())
+        const timer = setInterval(() => setNow(Date.now()), 1000)
+        return () => clearInterval(timer)
+      }, [open, rows.length])
+
+      const runningCount = rows.length
+      const title = t('jobs.title')
+      const requestClose = (sessionId, job) => {
+        setFailure(null)
+        const key = sessionId + ':' + String(job.id)
+        if (killState?.key !== key || killState?.phase !== 'armed') {
+          setKillState({ key, phase: 'armed' })
+          return
+        }
+        setKillState({ key, phase: 'pending' })
+        Promise.resolve(killJob(sessionId, job.id)).then((ok) => {
+          if (!ok) {
+            setKillState({ key, phase: 'failed' })
+            setFailure(key)
+            return
+          }
+          setKillState(null)
+        }, () => {
+          setKillState({ key, phase: 'failed' })
+          setFailure(key)
+        })
+      }
+
+      const nowMs = now
+      const rowNode = ({ sessionId, job }) => {
+        const key = sessionId + ':' + String(job.id)
+        const live = job.status === 'running' || job.status === 'stopping'
+        const elapsed = Math.max(0, (live ? nowMs : job.finishedAt ?? job.startedAt) - job.startedAt)
+        const seconds = Math.floor(elapsed / 1000)
+        const elapsedText = seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm' + (seconds % 60) + 's'
+        const phase = killState?.key === key ? killState.phase : 'idle'
+        const statusText = t('jobs.status.' + job.status)
+        const expanded = expandedKey === key
+        return h('li', { key, style: jobRowStyle },
+          h('button', {
+            type: 'button',
+            className: 'dsh-enhance-jobs-disclosure',
+            'aria-expanded': expanded,
+            'aria-controls': 'dsh-enhance-jobs-output-' + key,
+            title: expanded ? t('jobs.hideOutput') : t('jobs.showOutput'),
+            'aria-label': (expanded ? t('jobs.hideOutput') : t('jobs.showOutput')) + ': ' + job.label,
+            onClick: () => setExpandedKey(expanded ? null : key),
+          }, h(WorkspaceIcon, { name: expanded ? 'chevron-down' : 'chevron-right', size: 12 })),
+          h('span', { 'aria-hidden': true, style: { ...jobDotStyle, background: job.status === 'running' ? 'var(--dsw-alias-state-business-primary)' : 'var(--dsw-alias-state-warn-primary)' } }),
+          h('div', { style: { flex: '1', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
+            h('span', { title: job.label, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' } }, job.label),
+            h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11px', lineHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              [job.kind, statusText, elapsedText, job.progress ?? job.detail].filter((part) => typeof part === 'string' && part !== '').join(' · '),
+            ),
+          ),
+          live
+            ? h('button', {
+                type: 'button',
+                className: 'dsh-enhance-jobs-close',
+                disabled: phase === 'pending',
+                title: t('jobs.closeJobTitle', { label: job.label }),
+                'aria-label': t('jobs.closeJobTitle', { label: job.label }),
+                'data-kill-state': phase,
+                onClick: () => requestClose(sessionId, job),
+              }, phase === 'armed' ? t('jobs.closeJobConfirm') : phase === 'failed' ? t('jobs.closeFailed') : t('jobs.closeJob'))
+            : null,
+        )
+      }
+
+      const panel = open && panelPlacement !== null
+        ? createPortal(h('div', {
+            ref: panelRef,
+            className: 'dsh-enhance-jobs-panel',
+            role: 'dialog',
+            'aria-label': title,
+            style: { right: panelPlacement.right + 'px', bottom: panelPlacement.bottom + 'px' },
+          },
+            h('div', { className: 'dsh-enhance-jobs-head' },
+              h('span', { style: { fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, title),
+              h('button', {
+                type: 'button',
+                className: 'dsh-enhance-jobs-x',
+                'aria-label': t('jobs.closePanel'),
+                title: t('jobs.closePanel'),
+                onClick: () => setOpen(false),
+              }, '×'),
+            ),
+            rows.length === 0
+              ? h('div', { className: 'dsh-enhance-jobs-empty' }, t('jobs.empty'))
+              : h('ul', { style: { listStyle: 'none', margin: 0, padding: 0, maxHeight: '320px', overflowY: 'auto' } },
+                  rows.map((row) => {
+                    const key = row.sessionId + ':' + String(row.job.id)
+                    const expanded = expandedKey === key
+                    const observed = expanded ? jobs.observed?.[String(row.job.id)] : undefined
+                    const outputId = 'dsh-enhance-jobs-output-' + key
+                    return h(React.Fragment, { key },
+                      rowNode(row),
+                      expanded
+                        ? h('li', { id: outputId, style: jobOutputStyle },
+                            h('pre', { className: 'dsh-enhance-jobs-output', 'aria-label': t('jobs.outputLabel', { label: row.job.label }) },
+                              observed?.text !== undefined && observed.text !== ''
+                                ? (observed.gapBefore ? t('jobs.outputGap') + '\n' : '') + observed.text
+                                : t('jobs.outputEmpty'),
+                            ),
+                          )
+                        : null,
+                    )
+                  }),
+                ),
+            failure === null ? null : h('div', { className: 'dsh-enhance-jobs-error' }, t('jobs.closeFailed')),
+          ), document.body)
+        : null
+
+      return h('span', { ref: rootRef, style: { position: 'relative', display: 'inline-flex' } },
+        h('style', null, jobsCss),
+        h('button', {
+          type: 'button',
+          className: 'dsh-enhance-jobs-trigger',
+          'aria-expanded': open,
+          'aria-haspopup': 'dialog',
+          title: runningCount > 0 ? t('jobs.count', { count: runningCount }) : title,
+          'aria-label': runningCount > 0 ? t('jobs.count', { count: runningCount }) : title,
+          ref: triggerRef,
+          onClick: () => setOpen((value) => !value),
+        },
+          h(WorkspaceIcon, { name: 'layers', size: 12 }),
+          h('span', null, t('jobs.count', { count: runningCount })),
+        ),
+        panel,
+      )
+    }
+
+    const jobsCss = `
+      .dsh-enhance-jobs-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 6px;
+        border: 1px solid transparent;
+        border-radius: var(--dsw-radius-xs);
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      .dsh-enhance-jobs-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .dsh-enhance-jobs-trigger:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+      .dsh-enhance-jobs-panel {
+        position: fixed;
+        z-index: 100;
+        width: 360px;
+        max-width: min(360px, calc(100vw - 24px));
+        padding: 8px;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: var(--dsw-radius-md);
+        background: var(--dsw-alias-bg-layer-3);
+        box-shadow: var(--dsw-elevation-panel);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .dsh-enhance-jobs-disclosure {
+        flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+        border: none; border-radius: var(--dsw-radius-xs); background: transparent;
+        color: var(--dsw-alias-label-secondary); font: inherit; cursor: pointer;
+      }
+      .dsh-enhance-jobs-disclosure:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .dsh-enhance-jobs-disclosure:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+      .dsh-enhance-jobs-output {
+        margin: 0; padding: 8px; max-height: 240px; overflow: auto;
+        border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm);
+        background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px; line-height: 16px; white-space: pre-wrap; word-break: break-word;
+      }
+      .dsh-enhance-jobs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .dsh-enhance-jobs-x {
+        width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+        border: none; border-radius: var(--dsw-radius-xs); background: transparent;
+        color: var(--dsw-alias-label-secondary); font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+      }
+      .dsh-enhance-jobs-x:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+      .dsh-enhance-jobs-empty { padding: 8px 4px; color: var(--dsw-alias-label-secondary); }
+      .dsh-enhance-jobs-close {
+        flex: none; height: 24px; padding: 0 8px;
+        border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-xs);
+        background: transparent; color: var(--dsw-alias-label-primary);
+        font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;
+      }
+      .dsh-enhance-jobs-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .dsh-enhance-jobs-close:disabled { opacity: .6; cursor: default; }
+      .dsh-enhance-jobs-error { color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 16px; }
+    `
+
+    const jobRowStyle = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      padding: '6px 4px',
+      borderTop: '1px solid var(--dsw-alias-border-l1)',
+      fontSize: '12px',
+      lineHeight: '18px',
+    }
+
+    const jobDotStyle = { width: '8px', height: '8px', flex: 'none', borderRadius: '50%' }
+
+    const jobOutputStyle = { padding: '0 4px 8px 32px', borderTop: '1px solid var(--dsw-alias-border-l1)', listStyle: 'none' }
 
     const addGlobalTab = (tab) => {
       const state = globalStore.get()
@@ -1092,6 +1422,8 @@ let paletteContext: any = null
         ['path', { d: 'm22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65' }],
         ['path', { d: 'm22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65' }],
       ],
+      'chevron-right': [['path', { d: 'm9 18 6-6-6-6' }]],
+      'chevron-down': [['path', { d: 'm6 9 6 6 6-6' }]],
       box: [
         ['path', { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z' }],
         ['path', { d: 'm3.3 7 8.7 5 8.7-5' }],
@@ -2507,7 +2839,7 @@ let paletteContext: any = null
     }
 
 
-    const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'sidebarRight', 'shortcuts', 'layout', 'remote', 'remote.session']
+    const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'sidebarRight', 'shortcuts', 'layout', 'remote', 'remote.session', 'jobs']
 
     function DecoratorStyle() {
       const [decorators, setDecorators] = React.useState({ tools: {}, variants: {} })
@@ -3268,6 +3600,10 @@ let paletteContext: any = null
             openPath: (path) => {
               void ctx.remote.session.openWorkspacePath({ path, action: 'reveal' }).catch(() => {})
             },
+            hooks: { jobs: ctx.jobs.state },
+            watchRows: (sessionId) => ctx.jobs.watchRows(sessionId),
+            observe: (sessionId, jobId) => ctx.jobs.observe(sessionId, jobId),
+            killJob: (sessionId, jobId) => ctx.jobs.kill(sessionId, jobId).then((result) => result.ok),
           }),
         }, BottomBar)),
         'dsh-enhance: global bar',
@@ -3368,7 +3704,7 @@ let paletteContext: any = null
           enabled: settings.statusbar !== false,
           left: Array.isArray(segments.left) ? segments.left : ['session'],
           center: Array.isArray(segments.center) ? segments.center : ['cwd'],
-          right: Array.isArray(segments.right) ? segments.right : ['status', 'running', 'time'],
+          right: Array.isArray(segments.right) ? segments.right : ['status', 'running', 'jobs', 'time'],
         })
         if (settings.customLeftbar !== false) registerBrowser(settings)
 

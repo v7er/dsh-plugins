@@ -1,6 +1,7 @@
 /**
- * dsh-outline chat: Outline MCP over Streamable HTTP plus an LLM tool loop.
- * The browser never sees the API key; every model and MCP call stays here.
+ * dsh-outline chat: a small chat box over the selected DSH model. It exposes
+ * the Outline MCP document tools plus web_search and web_fetch when available,
+ * so a reply stays quick without running a full agent harness.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -49,21 +50,6 @@ export interface ToolSchema {
   parameters: Record<string, unknown>
 }
 
-interface McpTool {
-  name: string
-  title?: string
-  description?: string
-  inputSchema?: Record<string, unknown>
-}
-
-interface StreamPart {
-  kind: 'text' | 'reasoning' | 'tool-call'
-  text: string
-  id?: string
-  name?: string
-  args?: string
-}
-
 export interface StreamChunk {
   type?: string
   index?: number
@@ -89,25 +75,75 @@ export interface LlmService {
   stream(options: LlmRequest): AsyncIterable<StreamChunk>
 }
 
+export interface WebService {
+  search?(request: { query: string; maxResults?: number }, signal?: AbortSignal): Promise<unknown>
+  fetch?(request: { url: string }, signal?: AbortSignal): Promise<unknown>
+}
+
 export interface ChatOptions {
-  baseUrl: string
-  apiKey: string
+  baseUrl?: string
+  apiKey?: string
   provider: string
   model: string
   reasoningEffort?: string
   llm: LlmService
+  web?: WebService
   systemPrompt?: string
 }
 
-const MAX_ROUNDS = 8
+interface McpTool {
+  name: string
+  title?: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+}
+
+interface StreamPart {
+  kind: 'text' | 'reasoning' | 'tool-call'
+  text: string
+  id?: string
+  name?: string
+  args?: string
+}
+
+const MAX_ROUNDS = 6
 const MAX_TOOL_RESULT_CHARS = 12_000
 
 const DEFAULT_SYSTEM_PROMPT = [
   'You are the Outline assistant inside DSH.',
-  'Use the provided Outline MCP tools to search, read, create, update, and organize collections (folders) and documents (notes).',
-  'When the user asks to create a folder or a note, call the matching tool and confirm from its result. Never claim success without a successful tool call.',
-  'Deletion tools are intentionally unavailable. Reply in the user\'s language and keep replies concise.',
+  'Use the Outline tools to find, read, create, update, and organize collections and documents. When the user asks to find or update a document, call the matching tool and confirm from its result.',
+  'Never claim a document change without a successful tool call.',
+  'Use web_search or web_fetch only for external information.',
+  'You have full access to the Outline MCP tools, including deletion and attachment tools. Use destructive tools only when the user clearly asks.',
+  'Reply in the user\'s language and keep replies concise.',
 ].join(' ')
+
+const WEB_SEARCH_TOOL: ToolSchema = {
+  name: 'web_search',
+  description: 'Search the web for current information and return citeable sources.',
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Search query.' },
+      maxResults: { type: 'integer', minimum: 1, maximum: 10 },
+    },
+    required: ['query'],
+    additionalProperties: false,
+  },
+}
+
+const WEB_FETCH_TOOL: ToolSchema = {
+  name: 'web_fetch',
+  description: 'Fetch one web page and return its decoded text.',
+  parameters: {
+    type: 'object',
+    properties: {
+      url: { type: 'string', description: 'HTTP or HTTPS URL.' },
+    },
+    required: ['url'],
+    additionalProperties: false,
+  },
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -198,7 +234,6 @@ class OutlineMcp {
     const tools: McpTool[] = []
     for (const raw of result.tools) {
       if (!isRecord(raw) || typeof raw.name !== 'string') continue
-      if (raw.name === 'create_attachment' || raw.name.startsWith('delete_')) continue
       tools.push({
         name: raw.name,
         title: typeof raw.title === 'string' ? raw.title : undefined,
@@ -221,10 +256,72 @@ class OutlineMcp {
     let text = texts.join('\n').trim()
     if (text === '' && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent)
     if (text === '') text = 'The tool returned no text.'
-    if (text.length > MAX_TOOL_RESULT_CHARS) {
-      text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated]`
+    return { text: limit(text), isError: result.isError === true }
+  }
+}
+
+function limit(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text
+  return `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated]`
+}
+
+function renderSearch(result: unknown): string {
+  if (!isRecord(result)) return 'No results.'
+  const lines: string[] = []
+  if (typeof result.content === 'string' && result.content.trim() !== '') lines.push(result.content.trim())
+  if (Array.isArray(result.sources)) {
+    result.sources.forEach((source, index) => {
+      if (!isRecord(source) || typeof source.url !== 'string') return
+      const title = typeof source.title === 'string' && source.title !== '' ? source.title : source.url
+      const detail = typeof source.snippet === 'string' && source.snippet !== ''
+        ? source.snippet
+        : typeof source.summary === 'string' ? source.summary : ''
+      lines.push(`${index + 1}. ${title}\n${source.url}${detail === '' ? '' : `\n${detail}`}`)
+    })
+  }
+  if (result.truncated === true) lines.push('[Search results were truncated.]')
+  return lines.length === 0 ? 'No results.' : limit(lines.join('\n\n'))
+}
+
+function renderFetch(result: unknown): string {
+  if (!isRecord(result)) return 'No page content.'
+  const url = typeof result.url === 'string' ? result.url : ''
+  const status = typeof result.statusCode === 'number' ? `Status ${result.statusCode}` : ''
+  const body = isRecord(result.body) ? result.body : undefined
+  const kind = body !== undefined && typeof body.kind === 'string' ? body.kind : ''
+  const content = body !== undefined && typeof body.content === 'string' ? body.content : ''
+  const header = [url, status, kind].filter(part => part !== '').join(' · ')
+  const truncated = result.truncated === true ? '\n[Fetched page was truncated.]' : ''
+  return limit(`${header}${header === '' ? '' : '\n\n'}${content}${truncated}`)
+}
+
+async function executeTool(
+  web: WebService,
+  name: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<{ text: string; isError: boolean }> {
+  try {
+    if (name === 'web_search') {
+      if (web.search === undefined) throw new Error('Web search is not available in this profile.')
+      const query = typeof args.query === 'string' ? args.query.trim() : ''
+      if (query === '') throw new Error('web_search needs a non-empty query.')
+      const raw = await web.search({
+        query,
+        ...(typeof args.maxResults === 'number' ? { maxResults: args.maxResults } : {}),
+      }, signal)
+      return { text: renderSearch(raw), isError: false }
     }
-    return { text, isError: result.isError === true }
+    if (name === 'web_fetch') {
+      if (web.fetch === undefined) throw new Error('Web fetch is not available in this profile.')
+      const url = typeof args.url === 'string' ? args.url.trim() : ''
+      if (url === '') throw new Error('web_fetch needs a non-empty URL.')
+      const raw = await web.fetch({ url }, signal)
+      return { text: renderFetch(raw), isError: false }
+    }
+    throw new Error(`Unknown tool: ${name}`)
+  } catch (error) {
+    return { text: `${name} failed: ${errorMessage(error)}`, isError: true }
   }
 }
 
@@ -242,7 +339,7 @@ async function streamAssistant(
     ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort }),
     messages,
     system: options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-    tools,
+    ...(tools.length === 0 ? {} : { tools }),
     signal,
   })
   for await (const chunk of stream) {
@@ -307,16 +404,29 @@ export async function runChatTurn(
   history: ChatMessage[],
   text: string,
   signal: AbortSignal,
-): Promise<{ history: ChatMessage[]; reply: string; actions: ChatToolAction[] }> {
-  const mcp = new OutlineMcp(options.baseUrl, options.apiKey)
-  const mcpTools = await mcp.listTools(signal)
-  const tools: ToolSchema[] = mcpTools.map(tool => ({
-    name: tool.name,
-    description: tool.description ?? tool.title ?? '',
-    parameters: cleanSchema(tool.inputSchema),
-  }))
+): Promise<{ history: ChatMessage[]; reply: string; actions: ChatToolAction[]; changed: boolean }> {
+  const mcp = options.baseUrl !== undefined && options.apiKey !== undefined
+    && options.baseUrl.trim() !== '' && options.apiKey.trim() !== ''
+    ? new OutlineMcp(options.baseUrl.trim(), options.apiKey.trim())
+    : undefined
+  const tools: ToolSchema[] = []
+  const outlineTools = new Set<string>()
+  if (mcp !== undefined) {
+    for (const tool of await mcp.listTools(signal)) {
+      if (outlineTools.has(tool.name)) continue
+      outlineTools.add(tool.name)
+      tools.push({
+        name: tool.name,
+        description: tool.description ?? tool.title ?? '',
+        parameters: cleanSchema(tool.inputSchema),
+      })
+    }
+  }
+  if (options.web?.search !== undefined) tools.push(WEB_SEARCH_TOOL)
+  if (options.web?.fetch !== undefined) tools.push(WEB_FETCH_TOOL)
   const messages: ChatMessage[] = [...history, { role: 'user', content: [{ type: 'text', text }] }]
   const actions: ChatToolAction[] = []
+  let changed = false
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const content = await streamAssistant(options, messages, tools, signal)
@@ -332,7 +442,7 @@ export async function runChatTurn(
     if (toolCalls.length === 0) {
       const reply = content.filter((part): part is TextPart => part.type === 'text').map(part => part.text).join('').trim()
       if (reply === '') throw new Error('The model returned an empty reply.')
-      return { history: messages, reply, actions }
+      return { history: messages, reply, actions, changed }
     }
     for (const call of toolCalls) {
       let args: Record<string, unknown> = {}
@@ -341,11 +451,23 @@ export async function runChatTurn(
         const parsed: unknown = JSON.parse(call.arguments.trim() === '' ? '{}' : call.arguments)
         if (!isRecord(parsed)) throw new Error('Tool arguments must be a JSON object.')
         args = parsed
-        result = await mcp.callTool(call.name, args, signal)
+        if (call.name === 'web_search' || call.name === 'web_fetch') {
+          result = options.web === undefined
+            ? { text: `${call.name} failed: Web access is not available in this profile.`, isError: true }
+            : await executeTool(options.web, call.name, args, signal)
+        } else if (mcp !== undefined && outlineTools.has(call.name)) {
+          result = await mcp.callTool(call.name, args, signal)
+        } else {
+          result = { text: `${call.name} failed: Unknown tool.`, isError: true }
+        }
       } catch (error) {
-        result = { text: `Outline tool call failed: ${errorMessage(error)}`, isError: true }
+        result = { text: `${call.name} failed: ${errorMessage(error)}`, isError: true }
       }
       actions.push({ name: call.name, ok: !result.isError })
+      if (!result.isError && outlineTools.has(call.name)
+        && call.name !== 'fetch' && !call.name.startsWith('list_') && !call.name.startsWith('get_')) {
+        changed = true
+      }
       messages.push({
         role: 'tool',
         id: randomUUID(),
